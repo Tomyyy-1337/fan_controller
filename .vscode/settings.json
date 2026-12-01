@@ -1,5 +1,8 @@
 {
-    "rust-analyzer.cargo.target": "thumbv8m.main-none-eabihf",
+    "rust-analyzer.linkedProjects": [
+        "fan_controller_firmware/Cargo.toml",
+        "fan_controller_api/Cargo.toml",
+    ],
     "rust-analyzer.cargo.allTargets": false,
     "rust-analyzer.check.allTargets": false
 }
