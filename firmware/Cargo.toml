@@ -1,5 +1,5 @@
 [package]
-name = "fan_controller"
+name = "firmware"
 version = "0.1.0"
 edition = "2024"
 
@@ -18,3 +18,7 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 postcard = { version = "1", features = ["experimental-derive"] }
 embedded-hal = "1"
 fan_controller_api = { path = "../fan_controller_api" }
+
+[profile.release]
+lto = true
+codegen-units = 1

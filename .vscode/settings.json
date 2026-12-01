@@ -1,7 +1,9 @@
 {
     "rust-analyzer.linkedProjects": [
-        "fan_controller_firmware/Cargo.toml",
+        "firmware/Cargo.toml",
         "fan_controller_api/Cargo.toml",
+        "background_service/Cargo.toml",
+        "frontend/Cargo.toml"
     ],
     "rust-analyzer.cargo.allTargets": false,
     "rust-analyzer.check.allTargets": false

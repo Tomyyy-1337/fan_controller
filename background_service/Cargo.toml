@@ -1,0 +1,8 @@
+[package]
+name = "background_service"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tokio = { version = "1.54.1", features = ["full"] }
+fan_controller_api = { path = "../fan_controller_api" }
