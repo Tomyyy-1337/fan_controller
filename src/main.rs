@@ -1,114 +1,187 @@
 #![no_std]
 #![no_main]
 
+use core::array;
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+
 use embassy_executor::Spawner;
+use embassy_futures::join::join;
+use embassy_rp::adc::{self, Adc, Channel};
+use embassy_rp::bind_interrupts;
+use embassy_rp::executor::Executor;
+use embassy_rp::gpio::Pull;
 use embassy_rp::multicore::{spawn_core1, Stack};
-use embassy_rp::{bind_interrupts, Peri};
-// use embassy_rp::gpio::{Level, Output};
-use embassy_rp::dma;
-use embassy_rp::mode::Async;
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0};
+use embassy_rp::peripherals::{PIO0, USB};
 use embassy_rp::pio::program::pio_file;
 use embassy_rp::pio::{
-    Config, Direction, FifoJoin, InterruptHandler, LoadedProgram, Pin, Pio, PioPin, ShiftConfig,
-    ShiftDirection, StateMachine,
+    Config, Direction, FifoJoin, InterruptHandler, LoadedProgram, Pin, Pio, ShiftConfig,
+    ShiftDirection,
 };
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::watch::Watch;
-use embassy_time::{with_timeout, Duration, Ticker};
+use embassy_rp::pwm::{Config as PwmConfig, InputMode, Pwm};
+use embassy_rp::usb::{Driver, InterruptHandler as UsbIrq};
+use embassy_rp::Peri;
+use embassy_usb::driver::{Endpoint, EndpointIn, EndpointOut};
+use embassy_usb::{Builder, Config as UsbConfig, EndpointOptions};
 use panic_halt as _;
+use postcard::experimental::max_size::MaxSize;
 use static_cell::StaticCell;
+
+mod protocol;
+use protocol::{Command, ErrorKind, Response};
+
+static CORE1_STACK: StaticCell<Stack<8192>> = StaticCell::new();
+static CORE1_EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => InterruptHandler<PIO0>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
+    ADC_IRQ_FIFO => adc::InterruptHandler;
+    USBCTRL_IRQ => UsbIrq<USB>;
 });
 
-const LED_COUNT: usize = 512;
-// 0 = off, 255 = full brightness.
-const BRIGHTNESS: u8 = 64;
+/// Measured temperature
+pub static TEMP: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
-type Frames = Watch<CriticalSectionRawMutex, [u32; LED_COUNT + 1], 1>;
+/// Target duty per fan in percent (0-100)
+pub static DUTY: [AtomicU8; 8] = [const { AtomicU8::new(50) }; 8];
 
-static FRAMES_0: Frames = Watch::new();
-static FRAMES_1: Frames = Watch::new();
+/// Measured speed per fan in RPM, updated once per second.
+pub static FAN_RPM: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 
-static CORE1_STACK: StaticCell<Stack<4096>> = StaticCell::new();
-static EXECUTOR1: StaticCell<embassy_rp::executor::Executor> = StaticCell::new();
+static CONFIG_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
+static BOS_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
+static MSOS_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
+static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
 
-#[embassy_executor::task(pool_size = 2)]
-async fn animate_task(frames: &'static Frames, interval_ms: u64) {
-    let sender = frames.sender();
-    let mut ticker = Ticker::every(Duration::from_millis(interval_ms));
-    let mut shift = 0usize;
-    loop {
-        sender.send_modify(|slot| {
-            let words = slot.get_or_insert([0u32; LED_COUNT + 1]);
-            fill_frame(words, shift);
-        });
-        shift = (shift + 1) % LED_COUNT;
-        ticker.next().await;
-    }
-}
-
-#[embassy_executor::task(pool_size = 1)]
-async fn led_task_0(sm: StateMachine<'static, PIO0, 0>, dma_ch: dma::Channel<'static, Async>, frames: &'static Frames) {
-    run_led(sm, dma_ch, frames).await;
-}
-
-#[embassy_executor::task(pool_size = 1)]
-async fn led_task_1(sm: StateMachine<'static, PIO0, 1>, dma_ch: dma::Channel<'static, Async>, frames: &'static Frames) {
-    run_led(sm, dma_ch, frames).await;
-}
-
-/// Sends each new frame, resending the last one if none arrives within 1 second.
-async fn run_led<const SM: usize>(
-    mut sm: StateMachine<'static, PIO0, SM>,
-    mut dma_ch: dma::Channel<'static, Async>,
-    frames: &'static Frames,
-) {
-    let mut receiver = frames.receiver().unwrap();
-    let mut words = [0u32; LED_COUNT + 1];
-    loop {
-        if let Ok(new_words) = with_timeout(Duration::from_secs(1), receiver.changed()).await {
-            words = new_words;
+fn handle_command(cmd: Command) -> Response {
+    match cmd {
+        Command::GetStatus => Response::Status {
+            temp: array::from_fn(|f| TEMP[f].load(Ordering::Relaxed)),
+            duty: array::from_fn(|f| DUTY[f].load(Ordering::Relaxed)),
+            rpm: array::from_fn(|f| FAN_RPM[f].load(Ordering::Relaxed)),
+        },
+        Command::SetFanRule { fan, .. } => {
+            if (fan as usize) < DUTY.len() {
+                // Todo 
+                Response::Ack
+            } else {
+                Response::Error(ErrorKind::InvalidFan)
+            }
+        },
+        Command::SetLEDRule { .. } => {
+            // TODO
+            Response::Ack
         }
-        sm.tx().dma_push(&mut dma_ch, &words, false).await;
     }
 }
 
-/// Fills a frame with the colors rotated by `shift` LEDs; the final word is the PIO reset marker.
-fn fill_frame(words: &mut [u32; LED_COUNT + 1], shift: usize) {
-    for (i, word) in words[..LED_COUNT].iter_mut().enumerate() {
-        let slot = (i + shift) % LED_COUNT;
-        let (r, g, b) = wheel((slot * 256 / LED_COUNT) as u8);
-        *word = grb(scale(r), scale(g), scale(b));
-    }
-    words[LED_COUNT] = 1;
+#[embassy_executor::task]
+async fn usb_task(usb: Peri<'static, USB>) {
+    let driver = Driver::new(usb, Irqs);
+
+    // 0x1209 is pid.codes' test VID. Use your own PID for a real product.
+    let mut config = UsbConfig::new(0x1209, 0x0001);
+    config.manufacturer = Some("Tom Passberg");
+    config.product = Some("Fan Controller");
+    config.serial_number = Some("0001");
+    config.max_power = 100;
+    config.max_packet_size_0 = 64;
+
+    let mut builder = Builder::new(
+        driver,
+        config,
+        CONFIG_DESCRIPTOR.init([0; 256]),
+        BOS_DESCRIPTOR.init([0; 256]),
+        MSOS_DESCRIPTOR.init([0; 256]),
+        CONTROL_BUF.init([0; 64]),
+    );
+
+    // Vendor-specific class (0xFF), so no OS driver claims it.
+    let mut func = builder.function(0xFF, 0, 0);
+    let mut iface = func.interface();
+    let mut alt = iface.alt_setting(0xFF, 0, 0, None);
+    let mut read_ep = alt.endpoint_bulk_out(None, EndpointOptions::default());
+    let mut write_ep = alt.endpoint_bulk_in(None, EndpointOptions::default());
+    drop(func);
+
+    let mut usb = builder.build();
+    let usb_fut = usb.run();
+
+    // Each postcard-encoded message is one USB transfer. The driver splits it into 64-byte
+    // packets, and the host must end a message that is a multiple of 64 bytes with a zero-length packet.
+    let io_fut = async {
+        let mut buf = [0u8; Command::POSTCARD_MAX_SIZE];
+        let mut reply = [0u8; Response::POSTCARD_MAX_SIZE];
+        loop {
+            read_ep.wait_enabled().await;
+            while let Ok(n) = read_ep.read_transfer(&mut buf).await {
+                let response = match postcard::from_bytes::<Command>(&buf[..n]) {
+                    Ok(cmd) => handle_command(cmd),
+                    Err(_) => Response::Error(ErrorKind::Decode),
+                };
+                let Ok(len) = postcard::to_slice(&response, &mut reply).map(|s| s.len()) else {
+                    continue;
+                };
+                if write_ep.write_transfer(&reply[..len], true).await.is_err() {
+                    break;
+                }
+            }
+        }
+    };
+
+    join(usb_fut, io_fut).await;
 }
 
-/// Scales a color channel by `BRIGHTNESS`.
-fn scale(channel: u8) -> u8 {
-    ((channel as u16 * BRIGHTNESS as u16) / 255) as u8
-}
+#[embassy_executor::main(executor = "embassy_rp::executor::Executor", entry = "cortex_m_rt::entry")]
+async fn main(_spawner: Spawner) {
+    let p = embassy_rp::init(Default::default());
 
-/// Packs an RGB color into the 32-bit word the PIO expects (GRB, MSB first, left-aligned).
-fn grb(r: u8, g: u8, b: u8) -> u32 {
-    ((g as u32) << 24) | ((r as u32) << 16) | ((b as u32) << 8)
-}
+    // Start core 1 for USB handling
+    spawn_core1(p.CORE1, CORE1_STACK.init(Stack::new()), move || {
+        let executor = CORE1_EXECUTOR.init(Executor::new());
+        executor.run(|spawner| {
+            spawner.spawn(usb_task(p.USB).unwrap())
+        })
+    });
 
-/// Maps 0..=255 onto a hue cycle.
-fn wheel(pos: u8) -> (u8, u8, u8) {
-    let pos = 255 - pos;
-    if pos < 85 {
-        (255 - pos * 3, 0, pos * 3)
-    } else if pos < 170 {
-        let p = pos - 85;
-        (0, p * 3, 255 - p * 3)
-    } else {
-        let p = pos - 170;
-        (p * 3, 255 - p * 3, 0)
-    }
+    // Init ADC for analog readings
+    let _adc = Adc::new(p.ADC, Irqs, adc::Config::default());
+    let _analog_fan_current = Channel::new_pin(p.PIN_42, Pull::None);
+    let _analog_fan_voltage = Channel::new_pin(p.PIN_43, Pull::None);
+    let _analog_temp_1 = Channel::new_pin(p.PIN_44, Pull::None);
+    let _analog_temp_2 = Channel::new_pin(p.PIN_45, Pull::None);
+
+    // Init PWM for fan control
+    let _pwm_out_1_2 = Pwm::new_output_ab(p.PWM_SLICE1, p.PIN_2, p.PIN_3, fan_config());
+    let _pwm_out_3_4 = Pwm::new_output_ab(p.PWM_SLICE4, p.PIN_8, p.PIN_9, fan_config());
+    let _pwm_out_5_6 = Pwm::new_output_ab(p.PWM_SLICE7, p.PIN_30, p.PIN_31, fan_config());
+    let _pwm_out_7_8 = Pwm::new_output_ab(p.PWM_SLICE10, p.PIN_36, p.PIN_37, fan_config());
+
+    // Init PWM for tachometer readings
+    let _tach_1 = Pwm::new_input(p.PWM_SLICE0, p.PIN_1, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    let _tach_2 = Pwm::new_input(p.PWM_SLICE2, p.PIN_5, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    let _tach_3 = Pwm::new_input(p.PWM_SLICE3, p.PIN_7, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    let _tach_4 = Pwm::new_input(p.PWM_SLICE5, p.PIN_11, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    let _tach_5 = Pwm::new_input(p.PWM_SLICE6, p.PIN_29, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    let _tach_6 = Pwm::new_input(p.PWM_SLICE8, p.PIN_33, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    let _tach_7 = Pwm::new_input(p.PWM_SLICE9, p.PIN_35, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    let _tach_8 = Pwm::new_input(p.PWM_SLICE11, p.PIN_39, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+
+    // Init PIO for RGB control
+    let mut pio = Pio::new(p.PIO0, Irqs);
+    let prg = pio_file!("src/ws2812.pio");
+    let loaded = pio.common.load_program(&prg.program);
+    let pin_0 = pio.common.make_pio_pin(p.PIN_20);
+    let pin_1 = pio.common.make_pio_pin(p.PIN_22);
+
+    let cfg_0 = ws2812_config(&loaded, &pin_0);
+    pio.sm0.set_config(&cfg_0);
+    pio.sm0.set_pin_dirs(Direction::Out, &[&pin_0]);
+    pio.sm0.set_enable(true);
+
+    let cfg_1 = ws2812_config(&loaded, &pin_1);
+    pio.sm1.set_config(&cfg_1);
+    pio.sm1.set_pin_dirs(Direction::Out, &[&pin_1]);
+    pio.sm1.set_enable(true);
 }
 
 fn ws2812_config<'d>(loaded: &LoadedProgram<'d, PIO0>, pin: &Pin<'d, PIO0>) -> Config<'d, PIO0> {
@@ -125,54 +198,10 @@ fn ws2812_config<'d>(loaded: &LoadedProgram<'d, PIO0>, pin: &Pin<'d, PIO0>) -> C
     cfg
 }
 
-/// Sets up PIO0 with one WS2812 program driving both strips, and returns their state machines and DMA channels.
-fn init_pio(
-    pio: Peri<'static, PIO0>,
-    pin_0: Peri<'static, impl PioPin>,
-    pin_1: Peri<'static, impl PioPin>,
-) -> (
-    StateMachine<'static, PIO0, 0>,
-    StateMachine<'static, PIO0, 1>,
-) {
-    let mut pio = Pio::new(pio, Irqs);
-
-    let prg = pio_file!("src/ws2812.pio");
-    let loaded = pio.common.load_program(&prg.program);
-    let pin_0 = pio.common.make_pio_pin(pin_0);
-    let pin_1 = pio.common.make_pio_pin(pin_1);
-
-    let cfg_0 = ws2812_config(&loaded, &pin_0);
-    pio.sm0.set_config(&cfg_0);
-    pio.sm0.set_pin_dirs(Direction::Out, &[&pin_0]);
-    pio.sm0.set_enable(true);
-
-    let cfg_1 = ws2812_config(&loaded, &pin_1);
-    pio.sm1.set_config(&cfg_1);
-    pio.sm1.set_pin_dirs(Direction::Out, &[&pin_1]);
-    pio.sm1.set_enable(true);
-
-    (pio.sm0, pio.sm1)
+fn fan_config() -> PwmConfig {
+    let mut cfg = PwmConfig::default();
+    // 150 MHz / (5999 + 1) = 25 kHz, the standard frequency for 4-pin PWM fans.
+    cfg.top = 5999;
+    cfg.divider_x16 = 16; // divider 1.0
+    cfg
 }
-
-#[embassy_executor::main(executor = "embassy_rp::executor::Executor", entry = "cortex_m_rt::entry")]
-async fn main(spawner: Spawner) {
-    let peripherals = embassy_rp::init(Default::default());
-
-    let (sm0, sm1) = init_pio(
-        peripherals.PIO0, peripherals.PIN_0, peripherals.PIN_1,
-    );
-
-    spawn_core1(peripherals.CORE1, CORE1_STACK.init(Stack::new()), move || {
-        let executor1 = EXECUTOR1.init(embassy_rp::executor::Executor::new());
-        executor1.run(|spawner| {
-            spawner.spawn(animate_task(&FRAMES_0, 100).unwrap());
-            spawner.spawn(animate_task(&FRAMES_1, 150).unwrap());
-        })
-    });
-
-    spawner.spawn(led_task_0(sm0, dma::Channel::new(peripherals.DMA_CH0, Irqs), &FRAMES_0).unwrap());
-    spawner.spawn(led_task_1(sm1, dma::Channel::new(peripherals.DMA_CH1, Irqs), &FRAMES_1).unwrap());
-
-    core::future::pending::<()>().await;
-}
-

@@ -6,10 +6,14 @@ edition = "2024"
 [dependencies]
 embassy-executor = { git = "https://github.com/embassy-rs/embassy" }
 embassy-futures = { git = "https://github.com/embassy-rs/embassy" }
-embassy-rp = { git = "https://github.com/embassy-rs/embassy", features = ["rp235xa", "critical-section-impl", "executor-thread", "time-driver"] }
+embassy-rp = { git = "https://github.com/embassy-rs/embassy", features = ["rp235xb", "critical-section-impl", "executor-thread", "time-driver"] }
 embassy-time = { git = "https://github.com/embassy-rs/embassy" }
 embassy-sync = { git = "https://github.com/embassy-rs/embassy" }
+embassy-usb = { git = "https://github.com/embassy-rs/embassy" }
 cortex-m = { version = "0.7.6", features = ["inline-asm"] }
 cortex-m-rt = "0.7.7"
 panic-halt = "1.0"
 static_cell = "2"
+serde = { version = "1", default-features = false, features = ["derive"] }
+postcard = { version = "1", features = ["experimental-derive"] }
+embedded-hal = "1"
