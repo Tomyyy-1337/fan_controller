@@ -1,38 +1,31 @@
 #![no_std]
 #![no_main]
 
-use core::array;
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU8};
 
 use embassy_executor::Spawner;
-use embassy_futures::join::join;
-use embassy_rp::adc::{self, Adc, Channel};
-use embassy_rp::bind_interrupts;
-use embassy_rp::executor::Executor;
-use embassy_rp::gpio::Pull;
-use embassy_rp::multicore::{spawn_core1, Stack};
-use embassy_rp::peripherals::{PIO0, USB};
-use embassy_rp::pio::program::pio_file;
-use embassy_rp::pio::{
-    Config, Direction, FifoJoin, InterruptHandler, LoadedProgram, Pin, Pio, ShiftConfig,
-    ShiftDirection,
+use embassy_rp::{
+    bind_interrupts,
+    adc::{self, Adc},
+    executor::Executor,
+    gpio::Pull,
+    multicore::{spawn_core1, Stack},
+    peripherals::{PIO0, USB},
+    pio::Pio,
+    pwm::{Config as PwmConfig, InputMode, Pwm},
+    usb::InterruptHandler as UsbIrq,
 };
-use embassy_rp::pwm::{Config as PwmConfig, InputMode, Pwm};
-use embassy_rp::usb::{Driver, InterruptHandler as UsbIrq};
-use embassy_rp::Peri;
-use embassy_usb::driver::{Endpoint, EndpointIn, EndpointOut};
-use embassy_usb::{Builder, Config as UsbConfig, EndpointOptions};
 use panic_halt as _;
-use postcard::experimental::max_size::MaxSize;
 use static_cell::{ConstStaticCell, StaticCell};
 
-use fan_controller_api::{Command, ErrorKind, Response};
+mod pio;
+mod usb;
 
 static CORE1_STACK: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
 static CORE1_EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
 bind_interrupts!(struct Irqs {
-    PIO0_IRQ_0 => InterruptHandler<PIO0>;
+    PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     ADC_IRQ_FIFO => adc::InterruptHandler;
     USBCTRL_IRQ => UsbIrq<USB>;
 });
@@ -46,90 +39,6 @@ pub static DUTY: [AtomicU8; 8] = [const { AtomicU8::new(50) }; 8];
 /// Measured speed per fan in RPM, updated once per second.
 pub static FAN_RPM: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 
-static CONFIG_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
-static BOS_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
-static MSOS_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
-static CONTROL_BUF: ConstStaticCell<[u8; 64]> = ConstStaticCell::new([0; 64]);
-
-fn handle_command(cmd: Command) -> Response {
-    match cmd {
-        Command::GetStatus => Response::Status {
-            temp: array::from_fn(|f| TEMP[f].load(Ordering::Relaxed)),
-            duty: array::from_fn(|f| DUTY[f].load(Ordering::Relaxed)),
-            rpm: array::from_fn(|f| FAN_RPM[f].load(Ordering::Relaxed)),
-        },
-        Command::SetFanRule { fan, .. } => {
-            if (fan as usize) < DUTY.len() {
-                // Todo 
-                Response::Ack
-            } else {
-                Response::Error(ErrorKind::InvalidFan)
-            }
-        },
-        Command::SetLEDRule { .. } => {
-            // TODO
-            Response::Ack
-        }
-    }
-}
-
-#[embassy_executor::task]
-async fn usb_task(usb: Peri<'static, USB>) {
-    let driver = Driver::new(usb, Irqs);
-
-    // 0x1209 is pid.codes' test VID. Use your own PID for a real product.
-    let mut config = UsbConfig::new(0x1209, 0x0001);
-    config.manufacturer = Some("Tom Passberg");
-    config.product = Some("Fan Controller");
-    config.serial_number = Some("0001");
-    config.max_power = 100;
-    config.max_packet_size_0 = 64;
-
-    let mut builder = Builder::new(
-        driver,
-        config,
-        CONFIG_DESCRIPTOR.take(),
-        BOS_DESCRIPTOR.take(),
-        MSOS_DESCRIPTOR.take(),
-        CONTROL_BUF.take()
-    );
-
-    // Vendor-specific class (0xFF), so no OS driver claims it.
-    let mut func = builder.function(0xFF, 0, 0);
-    let mut iface = func.interface();
-    let mut alt = iface.alt_setting(0xFF, 0, 0, None);
-    let mut read_ep = alt.endpoint_bulk_out(None, EndpointOptions::default());
-    let mut write_ep = alt.endpoint_bulk_in(None, EndpointOptions::default());
-    drop(func);
-
-    let mut usb = builder.build();
-    let usb_fut = usb.run();
-
-    // Each postcard-encoded message is one USB transfer. The driver splits it into 64-byte
-    // packets, and the host must end a message that is a multiple of 64 bytes with a zero-length packet.
-    let io_fut = async {
-        let mut buf = [0u8; Command::POSTCARD_MAX_SIZE];
-        let mut reply = [0u8; Response::POSTCARD_MAX_SIZE];
-        loop {
-            read_ep.wait_enabled().await;
-            while let Ok(n) = read_ep.read_transfer(&mut buf).await {
-                let response = match postcard::from_bytes::<Command>(&buf[..n]) {
-                    Ok(cmd) => handle_command(cmd),
-                    Err(_) => Response::Error(ErrorKind::Decode),
-                };
-                let Ok(len) = postcard::to_slice(&response, &mut reply).map(|s| s.len()) else {
-                    continue;
-                };
-                if write_ep.write_transfer(&reply[..len], true).await.is_err() {
-                    break;
-                }
-            }
-        }
-    };
-
-    join(usb_fut, io_fut).await;
-}
-
 #[embassy_executor::main(executor = "embassy_rp::executor::Executor", entry = "cortex_m_rt::entry")]
 async fn main(_spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
@@ -138,16 +47,16 @@ async fn main(_spawner: Spawner) {
     spawn_core1(p.CORE1, CORE1_STACK.take(), move || {
         let executor = CORE1_EXECUTOR.init(Executor::new());
         executor.run(|spawner| {
-            spawner.spawn(usb_task(p.USB).unwrap())
+            spawner.spawn(usb::usb_task(p.USB).unwrap())
         })
     });
 
     // Init ADC for analog readings
     let _adc = Adc::new(p.ADC, Irqs, adc::Config::default());
-    let _analog_fan_current = Channel::new_pin(p.PIN_42, Pull::None);
-    let _analog_fan_voltage = Channel::new_pin(p.PIN_43, Pull::None);
-    let _analog_temp_1 = Channel::new_pin(p.PIN_44, Pull::None);
-    let _analog_temp_2 = Channel::new_pin(p.PIN_45, Pull::None);
+    let _analog_fan_current = adc::Channel::new_pin(p.PIN_42, Pull::None);
+    let _analog_fan_voltage = adc::Channel::new_pin(p.PIN_43, Pull::None);
+    let _analog_temp_1 = adc::Channel::new_pin(p.PIN_44, Pull::None);
+    let _analog_temp_2 = adc::Channel::new_pin(p.PIN_45, Pull::None);
 
     // Init PWM for fan control
     let _pwm_out_1_2 = Pwm::new_output_ab(p.PWM_SLICE1, p.PIN_2, p.PIN_3, fan_config());
@@ -166,36 +75,11 @@ async fn main(_spawner: Spawner) {
     let _tach_8 = Pwm::new_input(p.PWM_SLICE11, p.PIN_39, Pull::None, InputMode::RisingEdge, PwmConfig::default());
 
     // Init PIO for RGB control
-    let mut pio = Pio::new(p.PIO0, Irqs);
-    let prg = pio_file!("src/ws2812.pio");
-    let loaded = pio.common.load_program(&prg.program);
-    let pin_0 = pio.common.make_pio_pin(p.PIN_20);
-    let pin_1 = pio.common.make_pio_pin(p.PIN_22);
-
-    let cfg_0 = ws2812_config(&loaded, &pin_0);
-    pio.sm0.set_config(&cfg_0);
-    pio.sm0.set_pin_dirs(Direction::Out, &[&pin_0]);
-    pio.sm0.set_enable(true);
-
-    let cfg_1 = ws2812_config(&loaded, &pin_1);
-    pio.sm1.set_config(&cfg_1);
-    pio.sm1.set_pin_dirs(Direction::Out, &[&pin_1]);
-    pio.sm1.set_enable(true);
-}
-
-fn ws2812_config<'d>(loaded: &LoadedProgram<'d, PIO0>, pin: &Pin<'d, PIO0>) -> Config<'d, PIO0> {
-    let mut cfg = Config::default();
-    cfg.use_program(loaded, &[pin]);
-    // 150 MHz / 8 MHz = 18.75
-    cfg.clock_divider_x256 = (18 << 8) | 192;
-    cfg.fifo_join = FifoJoin::TxOnly;
-    cfg.shift_out = ShiftConfig {
-        threshold: 24,
-        direction: ShiftDirection::Left,
-        auto_fill: false,
-    };
-    cfg
-}
+    let pio_0 = Pio::new(p.PIO0, Irqs);
+    let (mut led_out_0, mut led_out_1) = pio::init_ws2812(pio_0, p.PIN_20, p.PIN_21);
+    let _led_ch_0 = led_out_0.tx();
+    let _led_ch_1 = led_out_1.tx();
+}   
 
 fn fan_config() -> PwmConfig {
     let mut cfg = PwmConfig::default();
