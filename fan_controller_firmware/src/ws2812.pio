@@ -1,0 +1,29 @@
+.program ws2812
+.side_set 1
+
+; Each word is 24 pixel bits (top) plus 8 low bits. A low byte of 0 means a pixel;
+; any other value is the end-of-frame marker, which holds the line low for a reset.
+; 800 kHz bit rate, 10 PIO cycles per bit (8 MHz PIO clock).
+; Bit 1: high 6 cycles, low 4 cycles. Bit 0: high 3 cycles, low 7 cycles.
+.wrap_target
+next_word:
+    pull block          side 0
+    set y, 23           side 0
+bitloop:
+    out x, 1            side 0 [3]
+    jmp !x do_zero      side 1 [2]
+do_one:
+    jmp y--, bitloop    side 1 [2]
+    jmp tail            side 0
+do_zero:
+    jmp y--, bitloop    side 0 [2]
+tail:
+    out x, 8            side 0
+    jmp !x next_word    side 0
+    set y, 1            side 0 [15]
+hold_outer:
+    set x, 24           side 0 [15]
+hold_inner:
+    jmp x--, hold_inner side 0 [15]
+    jmp y--, hold_outer side 0 [15]
+.wrap
