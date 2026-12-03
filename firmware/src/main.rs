@@ -53,10 +53,10 @@ async fn main(_spawner: Spawner) {
 
     // Init ADC for analog readings
     let _adc = Adc::new(p.ADC, Irqs, adc::Config::default());
-    let _analog_fan_current = adc::Channel::new_pin(p.PIN_42, Pull::None);
-    let _analog_fan_voltage = adc::Channel::new_pin(p.PIN_43, Pull::None);
-    let _analog_temp_1 = adc::Channel::new_pin(p.PIN_44, Pull::None);
-    let _analog_temp_2 = adc::Channel::new_pin(p.PIN_45, Pull::None);
+    let _analog_temp_1 = adc::Channel::new_pin(p.PIN_42, Pull::None);
+    let _analog_temp_2 = adc::Channel::new_pin(p.PIN_43, Pull::None);
+    let _analog_fan_current = adc::Channel::new_pin(p.PIN_44, Pull::None);
+    let _analog_fan_voltage = adc::Channel::new_pin(p.PIN_45, Pull::None);
 
     // Init PWM for fan control
     let _pwm_out_1_2 = Pwm::new_output_ab(p.PWM_SLICE1, p.PIN_2, p.PIN_3, fan_config());

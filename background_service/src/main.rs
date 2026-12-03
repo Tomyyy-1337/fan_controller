@@ -11,7 +11,7 @@ async fn poll_device() {
 
 fn main() {
     tokio::runtime::Builder::new_current_thread()
-        .max_blocking_threads(4)
+        .max_blocking_threads(16)
         .enable_all()
         .build_local(LocalOptions::default())
         .unwrap()
