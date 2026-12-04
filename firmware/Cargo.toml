@@ -18,7 +18,10 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 postcard = { version = "1", features = ["experimental-derive"] }
 embedded-hal = "1"
 fan_controller_api = { path = "../fan_controller_api" }
+libm = "0.2.16"
 
 [profile.release]
+opt-level = "s"
 lto = true
 codegen-units = 1
+strip = true
