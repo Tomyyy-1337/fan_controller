@@ -6,12 +6,12 @@ use core::sync::atomic::{AtomicU8, AtomicU32};
 
 use embassy_executor::Spawner;
 use embassy_rp::{
-    adc::{self, Adc}, bind_interrupts, executor::Executor, gpio::{self, Input, Pull}, multicore::{Stack, spawn_core1}, peripherals::{self, PIO0, PIO1, PIO2, USB}, pio::Pio, pwm::{Config as PwmConfig, InputMode, Pwm}, usb::InterruptHandler as UsbIrq,
+    adc::{self, Adc}, bind_interrupts, executor::Executor, gpio::Pull, multicore::{Stack, spawn_core1}, peripherals::{PIO0, PIO1, PIO2, USB}, pio::Pio, pwm::{Config as PwmConfig, Pwm}, usb::InterruptHandler as UsbIrq,
 };
 use panic_halt as _;
 use static_cell::{ConstStaticCell, StaticCell};
 
-use crate::pwm::pwm_control;
+use crate::pwm::{pwm_control, pwm_tach};
 
 mod pio;
 mod usb;
@@ -61,28 +61,19 @@ async fn main(spawner: Spawner) {
     
     spawner.spawn(analog_read::adc_readout_task(adc, analog_fan_current, analog_fan_voltage, analog_temp_1, analog_temp_2).unwrap());
 
-    // Init PWM input for tachometer readings
-    // let tach_1 = Pwm::new_input(p.PWM_SLICE0, p.PIN_1, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    // let tach_2 = Pwm::new_input(p.PWM_SLICE2, p.PIN_5, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    // let tach_3 = Pwm::new_input(p.PWM_SLICE3, p.PIN_7, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    // let tach_4 = Pwm::new_input(p.PWM_SLICE5, p.PIN_11, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    // let tach_5 = Pwm::new_input(p.PWM_SLICE6, p.PIN_29, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    // let tach_6 = Pwm::new_input(p.PWM_SLICE8, p.PIN_33, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    // let tach_7 = Pwm::new_input(p.PWM_SLICE9, p.PIN_35, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    // let tach_8 = Pwm::new_input(p.PWM_SLICE11, p.PIN_39, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-
-    // spawner.spawn(pwm_control::tach_task([tach_1, tach_2, tach_3, tach_4, tach_5, tach_6, tach_7, tach_8]).unwrap());
-
+    // Init PIO for tachometer readings
     let pio1 = Pio::new(p.PIO1, Irqs);
     let pio2 = Pio::new(p.PIO2, Irqs);
     
-    spawner.spawn(pwm_control::tach_pio(pio1, pio2, (p.PIN_1, p.PIN_5, p.PIN_7, p.PIN_11), (p.PIN_29, p.PIN_33, p.PIN_35, p.PIN_39)).unwrap());
+    spawner.spawn(pwm_tach::tach_pio(pio1, pio2, (p.PIN_1, p.PIN_5, p.PIN_7, p.PIN_11), (p.PIN_29, p.PIN_33, p.PIN_35, p.PIN_39)).unwrap());
 
     // Init PWM for fan control
-    let _pwm_out_1_2 = Pwm::new_output_ab(p.PWM_SLICE1, p.PIN_2, p.PIN_3, fan_config());
-    let _pwm_out_3_4 = Pwm::new_output_ab(p.PWM_SLICE4, p.PIN_8, p.PIN_9, fan_config());
-    let _pwm_out_5_6 = Pwm::new_output_ab(p.PWM_SLICE7, p.PIN_30, p.PIN_31, fan_config());
-    let _pwm_out_7_8 = Pwm::new_output_ab(p.PWM_SLICE10, p.PIN_36, p.PIN_37, fan_config());
+    let (Some(pwm_1a), Some(pwm_1b)) = Pwm::new_output_ab(p.PWM_SLICE1, p.PIN_2, p.PIN_3, fan_config()).split() else { panic!("Failed to split PWM slice 1") };
+    let (Some(pwm_2a), Some(pwm_2b)) = Pwm::new_output_ab(p.PWM_SLICE4, p.PIN_8, p.PIN_9, fan_config()).split() else { panic!("Failed to split PWM slice 4") };
+    let (Some(pwm_3a), Some(pwm_3b)) = Pwm::new_output_ab(p.PWM_SLICE7, p.PIN_30, p.PIN_31, fan_config()).split() else { panic!("Failed to split PWM slice 7") };
+    let (Some(pwm_4a), Some(pwm_4b)) = Pwm::new_output_ab(p.PWM_SLICE10, p.PIN_36, p.PIN_37, fan_config()).split() else { panic!("Failed to split PWM slice 10") };
+
+    spawner.spawn(pwm_control::fan_control([pwm_1a, pwm_1b, pwm_2a, pwm_2b, pwm_3a, pwm_3b, pwm_4a, pwm_4b]).unwrap());
 
     // Init PIO for RGB control
     let pio_0 = Pio::new(p.PIO0, Irqs);

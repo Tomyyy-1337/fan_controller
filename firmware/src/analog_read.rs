@@ -18,7 +18,7 @@ pub async fn adc_readout_task(
     // Samples per measurement cycle
     const NUM_SAMPLES: usize = 10;
 
-    let mut timer = Ticker::every(Duration::from_millis(DURATION_MS / NUM_SAMPLES as u64));  
+    let mut timer = Ticker::now_and_every(Duration::from_millis(DURATION_MS / NUM_SAMPLES as u64));  
 
     loop {
         let mut current_sum_raw: u32 = 0;
@@ -29,15 +29,17 @@ pub async fn adc_readout_task(
         for _ in 0..NUM_SAMPLES {    
             timer.next().await;
 
-            let current_raw: u16 = adc.read(&mut fan_current).await.unwrap_or(0);
             let voltage_raw: u16 = adc.read(&mut fan_voltage).await.unwrap_or(0);
-            let temp_1_raw: u16 = adc.read(&mut analog_temp_1).await.unwrap_or(0);
-            let temp_2_raw: u16 = adc.read(&mut analog_temp_2).await.unwrap_or(0);
-            
             voltage_sum_raw += voltage_raw as u32;
+            
+            let current_raw: u16 = adc.read(&mut fan_current).await.unwrap_or(0);
             current_sum_raw += current_raw as u32;
+
+            let temp_1_raw: u16 = adc.read(&mut analog_temp_1).await.unwrap_or(0);
             temp_1_sum_raw += temp_1_raw as u32;
-            temp_2_sum_raw += temp_2_raw as u32;
+
+            let temp_2_raw: u16 = adc.read(&mut analog_temp_2).await.unwrap_or(0);
+            temp_2_sum_raw += temp_2_raw as u32;            
         }
 
         const CURRENT_CONVERSION_FACTOR: u32 = 2;

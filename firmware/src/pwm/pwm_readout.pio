@@ -1,23 +1,33 @@
 .program tach
-    set y, 31                   ; y = 0b00000000000000000000000000011111
-    mov y, ::y                  ; y = 0b11111000000000000000000000000000
+set y, 0
 .wrap_target
-loop:
-    wait 0 pin 0  
-    mov x, ~y                   ; x = 0b00000111111111111111111111111111
+loop: 
+    set x, 31                   ; x = 0b00000000000000000000000000011111
+    mov x, ::x                  ; x = 0b11111000000000000000000000000000
+    mov x, ~x                   ; x = 0b00000111111111111111111111111111
 measure_low:
     jmp pin measure_high
     jmp x--, measure_low        ; If counter is not exhausted, keep measuring low period else report zero
 report_zero:
     mov isr, null               ; 0 = no valid period
-    mov rxfifo[0], isr          ; RxAsStatus: publish result in RX FIFO entry 0
-    wait 1 pin 0                ; hold until the signal is high before measuring again
-    jmp loop
+    mov rxfifo[0], isr          ; Publish zero to RX FIFO entry 0
+    mov rxfifo[3], isr          ; Publish zero to RX FIFO entry 3
+    set y, 3                    
+    wait 1 pin 0                ; hold until the signal is high 
+    wait 0 pin 0                ; wait until the signal is low 
+    jmp loop               [7]
 high_tick:
     jmp x--, measure_high
     jmp report_zero             ; Report zero if counter exhausted
+skip_value:
+    jmp loop               [1]
 measure_high:
     jmp pin high_tick
-    mov isr, ~x                 ; isr = full period in iterations
-    mov rxfifo[0], isr    
+    mov isr, ~x                 ; isr = ~x
+    mov osr, ~x                 ; osr = ~x
+    out null, 18                ; osr = ~x >> 18
+    out x, 9                    ; x = remaining high bits of the counter
+    jmp !x, skip_value        ; counter < 2^18               
+    mov rxfifo[y], isr          ; Publish result in RX FIFO entry y (0 or 3)
+    mov y, !y                   ; Toggle y between 0 and 3 for RX FIFO entries
 .wrap
