@@ -518,6 +518,7 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embedded-hal 1.0.0",
+ "embedded-hal-async",
  "fan_controller_api",
  "libm",
  "panic-halt",

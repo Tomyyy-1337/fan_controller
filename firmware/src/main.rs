@@ -6,31 +6,28 @@ use core::sync::atomic::{AtomicU8, AtomicU32};
 
 use embassy_executor::Spawner;
 use embassy_rp::{
-    bind_interrupts,
-    adc::{self, Adc},
-    executor::Executor,
-    gpio::Pull,
-    multicore::{spawn_core1, Stack},
-    peripherals::{PIO0, USB},
-    pio::Pio,
-    pwm::{Config as PwmConfig, InputMode, Pwm},
-    usb::InterruptHandler as UsbIrq,
+    adc::{self, Adc}, bind_interrupts, executor::Executor, gpio::{self, Input, Pull}, multicore::{Stack, spawn_core1}, peripherals::{self, PIO0, PIO1, PIO2, USB}, pio::Pio, pwm::{Config as PwmConfig, InputMode, Pwm}, usb::InterruptHandler as UsbIrq,
 };
 use panic_halt as _;
 use static_cell::{ConstStaticCell, StaticCell};
 
+use crate::pwm::pwm_control;
+
 mod pio;
 mod usb;
 mod analog_read;
-mod pwm_control;
+mod pwm;
 
 static CORE1_STACK: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
 static CORE1_EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
+    PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
+    PIO2_IRQ_0 => pio::InterruptHandler<PIO2>;
     ADC_IRQ_FIFO => adc::InterruptHandler;
     USBCTRL_IRQ => UsbIrq<USB>;
+    // IO_IRQ_BANK0 => gpio::InterruptHandler<peripherals::PIN_20>;
 });
 
 static FAN_VOLTAGE_mV: AtomicU32 = AtomicU32::new(0);
@@ -65,16 +62,21 @@ async fn main(spawner: Spawner) {
     spawner.spawn(analog_read::adc_readout_task(adc, analog_fan_current, analog_fan_voltage, analog_temp_1, analog_temp_2).unwrap());
 
     // Init PWM input for tachometer readings
-    let tach_1 = Pwm::new_input(p.PWM_SLICE0, p.PIN_1, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    let tach_2 = Pwm::new_input(p.PWM_SLICE2, p.PIN_5, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    let tach_3 = Pwm::new_input(p.PWM_SLICE3, p.PIN_7, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    let tach_4 = Pwm::new_input(p.PWM_SLICE5, p.PIN_11, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    let tach_5 = Pwm::new_input(p.PWM_SLICE6, p.PIN_29, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    let tach_6 = Pwm::new_input(p.PWM_SLICE8, p.PIN_33, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    let tach_7 = Pwm::new_input(p.PWM_SLICE9, p.PIN_35, Pull::None, InputMode::RisingEdge, PwmConfig::default());
-    let tach_8 = Pwm::new_input(p.PWM_SLICE11, p.PIN_39, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_1 = Pwm::new_input(p.PWM_SLICE0, p.PIN_1, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_2 = Pwm::new_input(p.PWM_SLICE2, p.PIN_5, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_3 = Pwm::new_input(p.PWM_SLICE3, p.PIN_7, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_4 = Pwm::new_input(p.PWM_SLICE5, p.PIN_11, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_5 = Pwm::new_input(p.PWM_SLICE6, p.PIN_29, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_6 = Pwm::new_input(p.PWM_SLICE8, p.PIN_33, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_7 = Pwm::new_input(p.PWM_SLICE9, p.PIN_35, Pull::None, InputMode::RisingEdge, PwmConfig::default());
+    // let tach_8 = Pwm::new_input(p.PWM_SLICE11, p.PIN_39, Pull::None, InputMode::RisingEdge, PwmConfig::default());
 
-    spawner.spawn(pwm_control::tach_task([tach_1, tach_2, tach_3, tach_4, tach_5, tach_6, tach_7, tach_8]).unwrap());
+    // spawner.spawn(pwm_control::tach_task([tach_1, tach_2, tach_3, tach_4, tach_5, tach_6, tach_7, tach_8]).unwrap());
+
+    let pio1 = Pio::new(p.PIO1, Irqs);
+    let pio2 = Pio::new(p.PIO2, Irqs);
+    
+    spawner.spawn(pwm_control::tach_pio(pio1, pio2, (p.PIN_1, p.PIN_5, p.PIN_7, p.PIN_11), (p.PIN_29, p.PIN_33, p.PIN_35, p.PIN_39)).unwrap());
 
     // Init PWM for fan control
     let _pwm_out_1_2 = Pwm::new_output_ab(p.PWM_SLICE1, p.PIN_2, p.PIN_3, fan_config());
