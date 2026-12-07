@@ -5,21 +5,24 @@ use core::sync::atomic::Ordering;
 fn read_rpm<PIO: Instance, const SM: usize>(sm: &mut StateMachine<'static, PIO, SM>) -> u32 {
     const PIO_CLK_HZ: u64 = 150_000_000;
     const PULSES_PER_REV: u64 = 2;
-    const CYCLES_PER_COUNT: u64 = 2;
-    const COUNT_OFFSET: u32 = 5; // ~ 10 Instructions delay before count starts
+    const PIO_CYCLES_PER_COUNT: u64 = 2;
+    const COUNT_OFFSET: u32 = 14 / PIO_CYCLES_PER_COUNT as u32; 
+    const COMBINED_COUNT_OFFSET: u32 = 4 * COUNT_OFFSET + 1;
     const COUNT_MASK: u32 = 0x07FF_FFFF;
-    const NUMBER_OF_SAMPLES: u64 = 2;
+    const COUNT_ITERATIONS: u64 = 2;
 
-    let count_1 = sm.get_rxf_entry(0) & COUNT_MASK;
-    let count_2 = sm.get_rxf_entry(3) & COUNT_MASK;
-
-    match (count_1, count_2) {
-        (0, _) => 0,
-        (count1, count2) => {
-            let counts = count1 + count2 + 2 * COUNT_OFFSET;
-            (60 * PIO_CLK_HZ * NUMBER_OF_SAMPLES / (counts as u64 * CYCLES_PER_COUNT * PULSES_PER_REV)) as u32
-        }
+    let count_0 = sm.get_rxf_entry(0) & COUNT_MASK;
+    
+    if count_0 == 0 {
+        return 0;
     }
+
+    let count_1 = sm.get_rxf_entry(1) & COUNT_MASK;
+    let count_2 = sm.get_rxf_entry(2) & COUNT_MASK;
+    let count_3 = sm.get_rxf_entry(3) & COUNT_MASK;
+
+    let count = count_0 + count_1 + count_2 + count_3 + COMBINED_COUNT_OFFSET;
+    (60 * PIO_CLK_HZ * COUNT_ITERATIONS / (count as u64 * PIO_CYCLES_PER_COUNT * PULSES_PER_REV)) as u32
 }
 
 #[embassy_executor::task]
@@ -90,6 +93,8 @@ fn configure_statemachine<PIO: Instance, const SM: usize>(
     let mut cfg = Config::default();   
     cfg.use_program(loaded, &[]);
     cfg.set_jmp_pin(&pin);
+    cfg.set_in_pins(&[&pin]);
+    
     cfg.fifo_join = embassy_rp::pio::FifoJoin::RxAsStatus;
     cfg.shift_out = ShiftConfig {
         direction: embassy_rp::pio::ShiftDirection::Right,

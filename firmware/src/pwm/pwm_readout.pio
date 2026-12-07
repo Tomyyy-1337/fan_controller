@@ -1,33 +1,40 @@
 .program tach
-set y, 0
-.wrap_target
-loop: 
-    set x, 31                   ; x = 0b00000000000000000000000000011111
-    mov x, ::x                  ; x = 0b11111000000000000000000000000000
-    mov x, ~x                   ; x = 0b00000111111111111111111111111111
-measure_low:
-    jmp pin measure_high
-    jmp x--, measure_low        ; If counter is not exhausted, keep measuring low period else report zero
 report_zero:
-    mov isr, null               ; 0 = no valid period
-    mov rxfifo[0], isr          ; Publish zero to RX FIFO entry 0
-    mov rxfifo[3], isr          ; Publish zero to RX FIFO entry 3
-    set y, 3                    
-    wait 1 pin 0                ; hold until the signal is high 
-    wait 0 pin 0                ; wait until the signal is low 
-    jmp loop               [7]
+    mov isr, null                   ; isr = 0 
+    mov rxfifo[0], isr              ; Publish 0 to RX FIFO entry 0                 
+    set y, 3                        ; Reset RX FIFO index to 3
+    mov osr, y                      ; osr = 0 Used for next index for RX FIFO
+    wait 0 pin 0                    ; hold until the signal is low 
+    wait 1 pin 0                [5] ; wait until the signal is high 
+.wrap_target 
+    set y, 31                       ; y = 31
+    mov y, ::y                      ; y = 0b11111000000000000000000000000000
+    mov y, ~y                       ; y = 0b00000111111111111111111111111111
+    mov isr, null                   ; isr = 0
+    set x, 1                        ; x = 1
+    in x, 1                         ; isr = 1
+    in null, 17                     ; isr = 1 << 17 = 2^17
+    mov x, isr                      ; x = 2^17
+wait_edge:
+    jmp y--, continue_wait_edge     ; Decrement y
+continue_wait_edge:
+    jmp x--, wait_edge              ; Wait for 2^17 cycles to debounce the signal
+    jmp pin measure_high            ; Check if current phase is high or low
+measure_low:
+    jmp pin finished                ; If the pin is high, jump to finished
+    jmp y--, measure_low            ; If counter is not exhausted, keep measuring low period 
+    jmp report_zero                 ; Else report zero
 high_tick:
-    jmp x--, measure_high
-    jmp report_zero             ; Report zero if counter exhausted
-skip_value:
-    jmp loop               [1]
+    jmp y--, measure_high           ; Decrement x and jump if not zero
+    jmp report_zero
 measure_high:
-    jmp pin high_tick
-    mov isr, ~x                 ; isr = ~x
-    mov osr, ~x                 ; osr = ~x
-    out null, 18                ; osr = ~x >> 18
-    out x, 9                    ; x = remaining high bits of the counter
-    jmp !x, skip_value        ; counter < 2^18               
-    mov rxfifo[y], isr          ; Publish result in RX FIFO entry y (0 or 3)
-    mov y, !y                   ; Toggle y between 0 and 3 for RX FIFO entries
+    jmp pin high_tick               ; If the pin is high, keep counting high period
+finished:
+    mov isr, y                      ; isr = y
+    mov y, osr                      ; y = osr
+    mov rxfifo[y], ~isr             ; Publish result in RX FIFO entry y (0,1,2,3)
+    jmp y--, yge0                   ; Decrement y and skip reset if y >= 0
+    set y, 3                        ; Reset y to 3
+yge0:
+    mov osr, y                      ; osr = ~y
 .wrap
