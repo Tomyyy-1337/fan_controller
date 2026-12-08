@@ -27,7 +27,6 @@ bind_interrupts!(struct Irqs {
     PIO2_IRQ_0 => pio::InterruptHandler<PIO2>;
     ADC_IRQ_FIFO => adc::InterruptHandler;
     USBCTRL_IRQ => UsbIrq<USB>;
-    // IO_IRQ_BANK0 => gpio::InterruptHandler<peripherals::PIN_20>;
 });
 
 static FAN_VOLTAGE_mV: AtomicU32 = AtomicU32::new(0);
@@ -63,9 +62,12 @@ async fn main(spawner: Spawner) {
 
     // Init PIO for tachometer readings
     let pio1 = Pio::new(p.PIO1, Irqs);
-    let pio2 = Pio::new(p.PIO2, Irqs);
+    let pio_state_machines_a = pwm_tach::init_pio_block(pio1, p.PIN_1, p.PIN_5, p.PIN_7, p.PIN_11);
     
-    spawner.spawn(pwm_tach::tach_pio(pio1, pio2, (p.PIN_1, p.PIN_5, p.PIN_7, p.PIN_11), (p.PIN_29, p.PIN_33, p.PIN_35, p.PIN_39)).unwrap());
+    let pio2 = Pio::new(p.PIO2, Irqs);
+    let pio_state_machines_b = pwm_tach::init_pio_block(pio2, p.PIN_29, p.PIN_33, p.PIN_35, p.PIN_39);
+    
+    spawner.spawn(pwm_tach::tach_pio(pio_state_machines_a, pio_state_machines_b).unwrap());
 
     // Init PWM for fan control
     let (Some(pwm_1a), Some(pwm_1b)) = Pwm::new_output_ab(p.PWM_SLICE1, p.PIN_2, p.PIN_3, fan_config()).split() else { panic!("Failed to split PWM slice 1") };
