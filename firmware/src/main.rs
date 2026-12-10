@@ -6,7 +6,7 @@ use core::sync::atomic::AtomicU32;
 
 use embassy_executor::Spawner;
 use embassy_rp::{
-    adc::{self, Adc}, bind_interrupts, executor::Executor, gpio::Pull, multicore::{Stack, spawn_core1}, peripherals::{PIO0, PIO1, PIO2, USB}, pio::Pio, pwm::{Config as PwmConfig, Pwm}, usb::InterruptHandler as UsbIrq,
+    adc::{self, Adc}, bind_interrupts, executor::Executor, gpio::Pull, multicore::{Stack, spawn_core1}, peripherals::{PIO0, PIO1, PIO2, USB}, pio::{self, Pio}, pwm::{Config as PwmConfig, Pwm}, usb,
 };
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
 use fan_controller_api::shared::{FanDuty, LEDControlRule};
@@ -16,7 +16,7 @@ use static_cell::{ConstStaticCell, StaticCell};
 use crate::pwm::{pwm_control, pwm_tach};
 
 mod led;
-mod usb;
+mod usb_interface;
 mod analog_read;
 mod pwm;
 
@@ -24,22 +24,22 @@ static CORE1_STACK: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::n
 static CORE1_EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
 bind_interrupts!(struct Irqs {
-    PIO0_IRQ_0 => led::InterruptHandler<PIO0>;
-    PIO1_IRQ_0 => led::InterruptHandler<PIO1>;
-    PIO2_IRQ_0 => led::InterruptHandler<PIO2>;
+    PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
+    PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
+    PIO2_IRQ_0 => pio::InterruptHandler<PIO2>;
     ADC_IRQ_FIFO => adc::InterruptHandler;
-    USBCTRL_IRQ => UsbIrq<USB>;
+    USBCTRL_IRQ => usb::InterruptHandler<USB>;
 });
 
 static FAN_VOLTAGE_mV: AtomicU32 = AtomicU32::new(0);
 static FAN_CURRENT_mA: AtomicU32 = AtomicU32::new(0);
 static FAN_POWER_mW: AtomicU32 = AtomicU32::new(0);
 static TEMP_mC: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
-pub static FAN_RPM: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+static FAN_RPM: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 
 /// Target duty cycle per fan, set from USB and applied by `fan_control`.
-pub static FAN_DUTY: Watch<CriticalSectionRawMutex, [FanDuty; 8], 1> = Watch::new();
-pub static LED_RULES: Watch<CriticalSectionRawMutex, [LEDControlRule; 2], 1> = Watch::new();
+static FAN_DUTY: Watch<CriticalSectionRawMutex, [FanDuty; 8], 1> = Watch::new();
+static LED_RULES: Watch<CriticalSectionRawMutex, [LEDControlRule; 2], 1> = Watch::new();
 
 /// Measured speed per fan in RPM, updated once per second.
 
@@ -55,7 +55,7 @@ async fn main(spawner: Spawner) {
     spawn_core1(p.CORE1, CORE1_STACK.take(), move || {
         let executor = CORE1_EXECUTOR.init(Executor::new());
         executor.run(|spawner| {
-            spawner.spawn(usb::usb_task(p.USB).unwrap())
+            spawner.spawn(usb_interface::usb_task(p.USB).unwrap())
         })
     });
 

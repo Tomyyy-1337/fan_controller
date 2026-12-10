@@ -158,7 +158,6 @@ pub enum LED {
     LED1,
 }
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 pub enum LEDControlRule {
     Off,
@@ -167,9 +166,20 @@ pub enum LEDControlRule {
         green: u8,
         blue: u8,
     },
+    /// Rainbow lighting effect with configurable speed, width, and brightness.
+    /// `speed` controls how fast the rainbow effect moves.
+    /// `width` controls the width of individual color bands
     Rainbow{
         speed: u8,
         width: u8,
         brightness: u8,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize, Default)]
+pub struct StatusUpdateResponse {
+    pub fan_rpm: [RPM; 8],
+    pub case_temps: [Temperature; 2],
+    pub voltage: Volts,
+    pub current: Amps,
 }

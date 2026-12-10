@@ -4,9 +4,10 @@ use embassy_futures::join::join;
 use embassy_rp::{peripherals::USB, usb::Driver, Peri};
 use embassy_usb::{
     driver::{Endpoint, EndpointIn, EndpointOut},
+    msos::{self, windows_version},
     Builder, Config as UsbConfig, EndpointOptions,
 };
-use fan_controller_api::{shared::{Amps, RPM, Temperature, Volts}, usb_protocol::{StatusUpdateResponse, UsbCommand, UsbResponse}};
+use fan_controller_api::{shared::{Amps, RPM, StatusUpdateResponse, Temperature, Volts}, usb_protocol::{self, UsbCommand, UsbResponse}};
 use postcard::experimental::max_size::MaxSize;
 use static_cell::ConstStaticCell;
 
@@ -16,6 +17,11 @@ static CONFIG_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 
 static BOS_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
 static MSOS_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
 static CONTROL_BUF: ConstStaticCell<[u8; 64]> = ConstStaticCell::new([0; 64]);
+
+// Lets Windows bind WinUSB to the vendor interface without a manual driver install.
+const MS_OS_VENDOR_CODE: u8 = 0x02;
+// Randomly generated GUID that the desktop client uses to locate the device interface.
+const DEVICE_INTERFACE_GUIDS: &[&str] = &["{8F64D37F-759F-41A8-A9BE-AE7973FA46DB}"];
 
 fn handle_command(cmd: UsbCommand) -> UsbResponse {
     match cmd {
@@ -35,13 +41,8 @@ fn handle_command(cmd: UsbCommand) -> UsbResponse {
             crate::FAN_DUTY.sender().send(fan_duty);
             UsbResponse::Ack
         }
-        UsbCommand::SetLEDRule { led, rule } => {
-            crate::LED_RULES.sender().send_modify(|old_rules| {
-                if let Some(old_rules) = old_rules {
-                    let index = led as usize;
-                    old_rules[index] = rule;
-                }
-            });
+        UsbCommand::SetLEDRules { rules } => {
+            crate::LED_RULES.sender().send(rules);
             UsbResponse::Ack
         }
     }
@@ -52,7 +53,7 @@ pub async fn usb_task(usb: Peri<'static, USB>) {
     let driver = Driver::new(usb, Irqs);
 
     // 0x1209 is pid.codes' test VID. Use your own PID for a real product.
-    let mut config = UsbConfig::new(0x1209, 0x0001);
+    let mut config = UsbConfig::new(usb_protocol::VENDOR_ID, usb_protocol::PRODUCT_ID);
     config.manufacturer = Some("Tom Passberg");
     config.product = Some("Fan Controller");
     config.serial_number = Some("0001");
@@ -68,9 +69,16 @@ pub async fn usb_task(usb: Peri<'static, USB>) {
         CONTROL_BUF.take()
     );
 
+    builder.msos_descriptor(windows_version::WIN8_1, MS_OS_VENDOR_CODE);
+
     // Vendor-specific class (0xFF), so no OS driver claims it.
     let (mut read_ep, mut write_ep) = {
         let mut func = builder.function(0xFF, 0, 0);
+        func.msos_feature(msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
+        func.msos_feature(msos::RegistryPropertyFeatureDescriptor::new(
+            "DeviceInterfaceGUIDs",
+            msos::PropertyData::RegMultiSz(DEVICE_INTERFACE_GUIDS),
+        ));
         let mut iface = func.interface();
         let mut alt = iface.alt_setting(0xFF, 0, 0, None);
         let read_ep = alt.endpoint_bulk_out(None, EndpointOptions::default());
@@ -84,19 +92,23 @@ pub async fn usb_task(usb: Peri<'static, USB>) {
     // Each postcard-encoded message is one USB transfer. The driver splits it into 64-byte
     // packets, and the host must end a message that is a multiple of 64 bytes with a zero-length packet.
     let io_fut = async {
-        let mut buf = [0u8; UsbCommand::POSTCARD_MAX_SIZE];
-        let mut reply = [0u8; UsbResponse::POSTCARD_MAX_SIZE];
+        const IO_BUF_SIZE: usize = {
+            let cmd = UsbCommand::POSTCARD_MAX_SIZE;
+            let resp = UsbResponse::POSTCARD_MAX_SIZE;
+            if cmd > resp { cmd } else { resp }
+        };
+        let mut io_buffer = [0u8; IO_BUF_SIZE];
         loop {
             read_ep.wait_enabled().await;
-            while let Ok(n) = read_ep.read_transfer(&mut buf).await {
-                let response = match postcard::from_bytes::<UsbCommand>(&buf[..n]) {
+            while let Ok(n) = read_ep.read_transfer(&mut io_buffer).await {
+                let response = match postcard::from_bytes::<UsbCommand>(&io_buffer[..n]) {
                     Ok(cmd) => handle_command(cmd),
                     Err(_) => UsbResponse::Error(fan_controller_api::usb_protocol::ErrorKind::Decode),
                 };
-                let Ok(len) = postcard::to_slice(&response, &mut reply).map(|s| s.len()) else {
+                let Ok(len) = postcard::to_slice(&response, &mut io_buffer).map(|s| s.len()) else {
                     continue;
                 };
-                if write_ep.write_transfer(&reply[..len], true).await.is_err() {
+                if write_ep.write_transfer(&io_buffer[..len], true).await.is_err() {
                     break;
                 }
             }

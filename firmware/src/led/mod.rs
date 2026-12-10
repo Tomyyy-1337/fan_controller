@@ -4,8 +4,6 @@ use embassy_rp::pio::{
 };
 use embassy_rp::Peri;
 
-pub use embassy_rp::pio::InterruptHandler;
-
 /// Configures PIO0 state machines 0 and 1 to drive WS2812 LEDs on the given pins.
 pub fn init_ws2812<PIO: Instance>(
     mut pio: Pio<'static, PIO>,
