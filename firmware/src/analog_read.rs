@@ -47,14 +47,14 @@ pub async fn adc_readout_task(
         let current_avg_mA: u32 = raw_to_millivolts(current_sum_raw / NUM_SAMPLES as u32) * CURRENT_CONVERSION_FACTOR;
         let volts_avg_mV: u32 = raw_to_millivolts(voltage_sum_raw / NUM_SAMPLES as u32);
         let power_avg_mW: u32 = volts_avg_mV * current_avg_mA / 1000;
-        let temp_1_avg: u32 = libm::roundevenf(raw_to_temp(temp_1_sum_raw / NUM_SAMPLES as u32)) as u32;
-        let temp_2_avg: u32 = libm::roundevenf(raw_to_temp(temp_2_sum_raw / NUM_SAMPLES as u32)) as u32;
+        let temp_1_avg: u32 = libm::roundevenf(raw_to_temp(temp_1_sum_raw / NUM_SAMPLES as u32) * 1000.0) as u32;
+        let temp_2_avg: u32 = libm::roundevenf(raw_to_temp(temp_2_sum_raw / NUM_SAMPLES as u32) * 1000.0) as u32;
         
         crate::FAN_VOLTAGE_mV.store(volts_avg_mV, Ordering::Relaxed);
         crate::FAN_CURRENT_mA.store(current_avg_mA, Ordering::Relaxed);
         crate::FAN_POWER_mW.store(power_avg_mW, Ordering::Relaxed);
-        crate::TEMP[0].store(temp_1_avg, Ordering::Relaxed);
-        crate::TEMP[1].store(temp_2_avg, Ordering::Relaxed);
+        crate::TEMP_mC[0].store(temp_1_avg, Ordering::Relaxed);
+        crate::TEMP_mC[1].store(temp_2_avg, Ordering::Relaxed);
     }
 }
 

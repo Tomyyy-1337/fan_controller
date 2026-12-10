@@ -2,18 +2,20 @@
 #![no_main]
 #![allow(non_upper_case_globals)] 
 
-use core::sync::atomic::{AtomicU8, AtomicU32};
+use core::sync::atomic::AtomicU32;
 
 use embassy_executor::Spawner;
 use embassy_rp::{
     adc::{self, Adc}, bind_interrupts, executor::Executor, gpio::Pull, multicore::{Stack, spawn_core1}, peripherals::{PIO0, PIO1, PIO2, USB}, pio::Pio, pwm::{Config as PwmConfig, Pwm}, usb::InterruptHandler as UsbIrq,
 };
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
+use fan_controller_api::shared::{FanDuty, LEDControlRule};
 use panic_halt as _;
 use static_cell::{ConstStaticCell, StaticCell};
 
 use crate::pwm::{pwm_control, pwm_tach};
 
-mod pio;
+mod led;
 mod usb;
 mod analog_read;
 mod pwm;
@@ -22,9 +24,9 @@ static CORE1_STACK: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::n
 static CORE1_EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
 bind_interrupts!(struct Irqs {
-    PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
-    PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
-    PIO2_IRQ_0 => pio::InterruptHandler<PIO2>;
+    PIO0_IRQ_0 => led::InterruptHandler<PIO0>;
+    PIO1_IRQ_0 => led::InterruptHandler<PIO1>;
+    PIO2_IRQ_0 => led::InterruptHandler<PIO2>;
     ADC_IRQ_FIFO => adc::InterruptHandler;
     USBCTRL_IRQ => UsbIrq<USB>;
 });
@@ -32,16 +34,22 @@ bind_interrupts!(struct Irqs {
 static FAN_VOLTAGE_mV: AtomicU32 = AtomicU32::new(0);
 static FAN_CURRENT_mA: AtomicU32 = AtomicU32::new(0);
 static FAN_POWER_mW: AtomicU32 = AtomicU32::new(0);
-static TEMP: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static TEMP_mC: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+pub static FAN_RPM: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 
-static DUTY: [AtomicU8; 8] = [const { AtomicU8::new(0) }; 8];
+/// Target duty cycle per fan, set from USB and applied by `fan_control`.
+pub static FAN_DUTY: Watch<CriticalSectionRawMutex, [FanDuty; 8], 1> = Watch::new();
+pub static LED_RULES: Watch<CriticalSectionRawMutex, [LEDControlRule; 2], 1> = Watch::new();
 
 /// Measured speed per fan in RPM, updated once per second.
-pub static FAN_RPM: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 
 #[embassy_executor::main(executor = "embassy_rp::executor::Executor", entry = "cortex_m_rt::entry")]
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
+
+    // Send initial values to the watches
+    FAN_DUTY.sender().send([FanDuty::new(50); 8]);
+    LED_RULES.sender().send([LEDControlRule::Off; 2]);
 
     // Start core 1 for USB handling
     spawn_core1(p.CORE1, CORE1_STACK.take(), move || {
@@ -79,7 +87,7 @@ async fn main(spawner: Spawner) {
 
     // Init PIO for RGB control
     let pio_0 = Pio::new(p.PIO0, Irqs);
-    let (mut led_out_0, mut led_out_1) = pio::init_ws2812(pio_0, p.PIN_20, p.PIN_21);
+    let (mut led_out_0, mut led_out_1) = led::init_ws2812(pio_0, p.PIN_20, p.PIN_21);
     let _led_ch_0 = led_out_0.tx();
     let _led_ch_1 = led_out_1.tx();
 }   

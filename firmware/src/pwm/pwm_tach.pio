@@ -9,13 +9,13 @@ report_zero:
 .wrap_target 
     mov isr, null                   ; isr = 0
     mov x, ~null                    ; x = 0xFFFFFFFF
-    in null, 7                      ; Shift 7 zeros from null into ISR
-    in x, 25                        ; Shift 25 ones from x into ISR
-    mov y, isr                      ; y = 0b00000001_11111111_11111111_11111111 
+    in null, 18                      ; Shift 7 zeros from null into ISR
+    in x, 14                        ; Shift 25 ones from x into ISR
+    mov y, isr                      ; y = 0b00000000_00000011_11111111_11111111 
     mov isr, null                   ; isr = 0
     in x, 1                         ; isr = 1
-    in null, 15                     ; isr = 1 << 15 = 2^15
-    mov x, isr                      ; x = 2^15
+    in null, 8                      ; isr = 1 << 8 = 2^8
+    mov x, isr                      ; x = 2^8
 wait_edge:
     jmp y--, continue_wait          ; Decrement y during debounce period
     jmp report_zero                 ; Should never happen unless max_count < debounce count

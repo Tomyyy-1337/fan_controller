@@ -18,7 +18,7 @@ fn main() -> impl std::process::Termination {
             title: "Fan Controller".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app_id: "com.example.frontend".to_owned(),
-            size: (480, 640),
+            size: (1200, 720),
             ..Default::default()
         },
     )

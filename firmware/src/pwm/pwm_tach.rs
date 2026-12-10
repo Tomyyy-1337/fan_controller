@@ -2,13 +2,15 @@ use embassy_rp::{Peri, peripherals::{PIO1, PIO2}, pio::{Common, Config, Directio
 use embassy_time::{Duration, Ticker};
 use core::sync::atomic::Ordering;
 
+const PIO_CLK_DIV: u32 = 128;
+
 fn read_rpm<PIO: Instance, const SM: usize>(sm: &mut StateMachine<'static, PIO, SM>) -> u32 {
-    const PIO_CLK_HZ: u64 = 150_000_000; // PIO clock frequency in Hz
+    const PIO_CLK_HZ: u64 = 150_000_000 / (PIO_CLK_DIV as u64); // Adjusted for clock divider
     const PIO_CYCLES_PER_COUNT: u32 = 2; // Pio cycles per increment of the counter
     const OVERHEAD_INSTRUCTIONS: u32 = 15; // Additional instructions executed by the PIO program before counting starts
     const COUNT_OFFSET: u32 = OVERHEAD_INSTRUCTIONS / PIO_CYCLES_PER_COUNT; // Count offset per phase 
     const COMBINED_COUNT_OFFSET: u32 = 4 * COUNT_OFFSET + 1; // Combined count offset for all four phases plus one extra cycle for counter reset in pio
-    const COUNT_MASK: u32 = 0b00000001_11111111_11111111_11111111; // Mask for relevant bits of the counter value
+    const COUNT_MASK: u32 = 0b00000000_00000000_11111111_11111111; // Mask for relevant bits of the counter value
 
     let count_0 = sm.get_rxf_entry(0) & COUNT_MASK;
     
@@ -88,6 +90,7 @@ fn configure_statemachine<PIO: Instance, const SM: usize>(
     cfg.use_program(loaded, &[]);
     cfg.set_jmp_pin(&pin);
     cfg.set_in_pins(&[&pin]);
+    cfg.clock_divider_x256 = PIO_CLK_DIV << 8;
     
     cfg.fifo_join = embassy_rp::pio::FifoJoin::RxAsStatus;
     cfg.shift_out = ShiftConfig {

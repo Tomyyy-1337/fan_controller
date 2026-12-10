@@ -12,7 +12,7 @@ pub fn init_ws2812<PIO: Instance>(
     pin_0: Peri<'static, impl PioPin>,
     pin_1: Peri<'static, impl PioPin>,
 ) -> (StateMachine<'static, PIO, 0>, StateMachine<'static, PIO, 1>) {
-    let prg = pio_file!("src/pio/ws2812.pio");
+    let prg = pio_file!("src/led/ws2812.pio");
     let loaded = pio.common.load_program(&prg.program);
     let pin_0 = pio.common.make_pio_pin(pin_0);
     let pin_1 = pio.common.make_pio_pin(pin_1);

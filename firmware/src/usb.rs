@@ -1,4 +1,3 @@
-use core::array;
 use core::sync::atomic::Ordering;
 
 use embassy_futures::join::join;
@@ -7,10 +6,9 @@ use embassy_usb::{
     driver::{Endpoint, EndpointIn, EndpointOut},
     Builder, Config as UsbConfig, EndpointOptions,
 };
+use fan_controller_api::{shared::{Amps, RPM, Temperature, Volts}, usb_protocol::{StatusUpdateResponse, UsbCommand, UsbResponse}};
 use postcard::experimental::max_size::MaxSize;
 use static_cell::ConstStaticCell;
-
-use fan_controller_api::{Command, ErrorKind, Response};
 
 use crate::Irqs;
 
@@ -19,24 +17,32 @@ static BOS_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256
 static MSOS_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
 static CONTROL_BUF: ConstStaticCell<[u8; 64]> = ConstStaticCell::new([0; 64]);
 
-fn handle_command(cmd: Command) -> Response {
+fn handle_command(cmd: UsbCommand) -> UsbResponse {
     match cmd {
-        Command::GetStatus => Response::Status {
-            temp: array::from_fn(|f| crate::TEMP[f].load(Ordering::Relaxed)),
-            duty: array::from_fn(|f| crate::DUTY[f].load(Ordering::Relaxed)),
-            rpm: array::from_fn(|f| crate::FAN_RPM[f].load(Ordering::Relaxed)),
+        UsbCommand::RequestStatus => {
+            UsbResponse::StatusUpdate(StatusUpdateResponse { 
+                fan_rpm: crate::FAN_RPM
+                    .each_ref()
+                    .map(|rpm| RPM::new(rpm.load(Ordering::Relaxed))),
+                case_temps: crate::TEMP_mC
+                    .each_ref()
+                    .map(|temp| Temperature::from_milli_celsius(temp.load(Ordering::Relaxed))),
+                voltage: Volts::from_millivolts(crate::FAN_VOLTAGE_mV.load(core::sync::atomic::Ordering::Relaxed)),
+                current: Amps::from_milliamps(crate::FAN_CURRENT_mA.load(core::sync::atomic::Ordering::Relaxed)) 
+            })
         },
-        Command::SetFanRule { fan, .. } => {
-            if (fan as usize) < crate::DUTY.len() {
-                // Todo
-                Response::Ack
-            } else {
-                Response::Error(ErrorKind::InvalidFan)
-            }
-        },
-        Command::SetLEDRule { .. } => {
-            // TODO
-            Response::Ack
+        UsbCommand::SetFanDuty { fan_duty } => {
+            crate::FAN_DUTY.sender().send(fan_duty);
+            UsbResponse::Ack
+        }
+        UsbCommand::SetLEDRule { led, rule } => {
+            crate::LED_RULES.sender().send_modify(|old_rules| {
+                if let Some(old_rules) = old_rules {
+                    let index = led as usize;
+                    old_rules[index] = rule;
+                }
+            });
+            UsbResponse::Ack
         }
     }
 }
@@ -63,12 +69,14 @@ pub async fn usb_task(usb: Peri<'static, USB>) {
     );
 
     // Vendor-specific class (0xFF), so no OS driver claims it.
-    let mut func = builder.function(0xFF, 0, 0);
-    let mut iface = func.interface();
-    let mut alt = iface.alt_setting(0xFF, 0, 0, None);
-    let mut read_ep = alt.endpoint_bulk_out(None, EndpointOptions::default());
-    let mut write_ep = alt.endpoint_bulk_in(None, EndpointOptions::default());
-    drop(func);
+    let (mut read_ep, mut write_ep) = {
+        let mut func = builder.function(0xFF, 0, 0);
+        let mut iface = func.interface();
+        let mut alt = iface.alt_setting(0xFF, 0, 0, None);
+        let read_ep = alt.endpoint_bulk_out(None, EndpointOptions::default());
+        let write_ep = alt.endpoint_bulk_in(None, EndpointOptions::default());
+        (read_ep, write_ep)
+    };
 
     let mut usb = builder.build();
     let usb_fut = usb.run();
@@ -76,14 +84,14 @@ pub async fn usb_task(usb: Peri<'static, USB>) {
     // Each postcard-encoded message is one USB transfer. The driver splits it into 64-byte
     // packets, and the host must end a message that is a multiple of 64 bytes with a zero-length packet.
     let io_fut = async {
-        let mut buf = [0u8; Command::POSTCARD_MAX_SIZE];
-        let mut reply = [0u8; Response::POSTCARD_MAX_SIZE];
+        let mut buf = [0u8; UsbCommand::POSTCARD_MAX_SIZE];
+        let mut reply = [0u8; UsbResponse::POSTCARD_MAX_SIZE];
         loop {
             read_ep.wait_enabled().await;
             while let Ok(n) = read_ep.read_transfer(&mut buf).await {
-                let response = match postcard::from_bytes::<Command>(&buf[..n]) {
+                let response = match postcard::from_bytes::<UsbCommand>(&buf[..n]) {
                     Ok(cmd) => handle_command(cmd),
-                    Err(_) => Response::Error(ErrorKind::Decode),
+                    Err(_) => UsbResponse::Error(fan_controller_api::usb_protocol::ErrorKind::Decode),
                 };
                 let Ok(len) = postcard::to_slice(&response, &mut reply).map(|s| s.len()) else {
                     continue;

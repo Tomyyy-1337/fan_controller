@@ -5,4 +5,7 @@ edition = "2024"
 
 [dependencies]
 tokio = { version = "1.54.1", features = ["full"] }
-fan_controller_api = { path = "../fan_controller_api" }
+fan_controller_api = { path = "../fan_controller_api", features = ["usb_protocol", "app_protocol"] }
+interprocess =  { version = "2.4.11", features = ["tokio"] }
+serde = "1"
+postcard = { version = "1.2", features = ["alloc"] }

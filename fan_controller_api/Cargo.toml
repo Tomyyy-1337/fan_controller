@@ -6,3 +6,8 @@ edition = "2024"
 [dependencies]
 serde = { version = "1", default-features = false, features = ["derive"] }
 postcard = { version = "1.2", default-features = false, features = ["experimental-derive"] }
+tokio = { version = "1.54.1", default-features = false, features = ["io-util"], optional = true }
+
+[features]
+usb_protocol = []
+app_protocol = ["postcard/alloc", "tokio"]
