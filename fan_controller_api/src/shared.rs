@@ -127,12 +127,18 @@ impl FanDuty {
         self.duty
     }
 
-    // Values from 0 to 100 are converted to the corresponding duty cycle.
-    pub fn from_percentage(percentage: f32) -> Self {
+    pub fn from_percentage(percentage: u16) -> Self {
         Self {
-            duty: (u16::MAX as f32 * (percentage / 100.0)) as u16,
+            duty: (u16::MAX as u32 * (percentage as u32) / 100) as u16,
         }
     }
+
+    // // Values from 0 to 100 are converted to the corresponding duty cycle.
+    // pub fn from_percentage(percentage: f32) -> Self {
+    //     Self {
+    //         duty: (u16::MAX as f32 * (percentage / 100.0)) as u16,
+    //     }
+    // }
 
     // Returns the duty cycle as a percentage from 0 to 100.
     pub fn percentage(&self) -> f32 {
@@ -162,19 +168,60 @@ pub enum LED {
 pub enum LEDControlRule {
     Off,
     Static{
-        red: u8,
-        green: u8,
-        blue: u8,
+        color: Color,
+        brightness: Brightness,
     },
     /// Rainbow lighting effect with configurable speed, width, and brightness.
     /// `speed` controls how fast the rainbow effect moves.
-    /// `width` controls the width of individual color bands
+    /// `step` controls the step size between adjacent LEDs in the rainbow effect.
+    /// `update_frequency_ms` controls how often the LED colors are updated in milliseconds.
     Rainbow{
         speed: u8,
-        width: u8,
-        brightness: u8,
+        step: u8,
+        brightness: Brightness,
+        update_frequency_ms: u16
     }
 }
+
+/// Represents an RGB color with red, green, and blue components.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize, Default)]
+pub struct Color {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+impl Color {
+    pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+
+    pub fn scale(&self, brightness: Brightness) -> Self {
+        let b = brightness.value as u16;
+        Self {
+            red: ((self.red as u16 * b) / 255) as u8,
+            green: ((self.green as u16 * b) / 255) as u8,
+            blue: ((self.blue as u16 * b) / 255) as u8,
+        }
+    }
+
+    pub fn to_u32(&self) -> u32 {
+        ((self.green as u32) << 24) | ((self.red as u32) << 16) | ((self.blue as u32) << 8)
+    }
+}
+
+/// Brightness from 0 to 255
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize, Default)]
+pub struct Brightness {
+    pub value: u8,
+}
+
+impl Brightness {
+    pub const fn new(value: u8) -> Self {
+        Self { value }
+    }
+}
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize, Default)]
 pub struct StatusUpdateResponse {

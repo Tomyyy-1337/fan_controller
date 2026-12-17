@@ -14,9 +14,9 @@ pub async fn adc_readout_task(
     mut analog_temp_2: Channel<'static>,
 ) {
     // Duration of one measurement cycle in milliseconds
-    const DURATION_MS: u64 = 500;
+    const DURATION_MS: u64 = 1000;
     // Samples per measurement cycle
-    const NUM_SAMPLES: usize = 10;
+    const NUM_SAMPLES: usize = 20;
 
     let mut timer = Ticker::now_and_every(Duration::from_millis(DURATION_MS / NUM_SAMPLES as u64));  
 
@@ -50,8 +50,8 @@ pub async fn adc_readout_task(
         let temp_1_avg: u32 = libm::roundevenf(raw_to_temp(temp_1_sum_raw / NUM_SAMPLES as u32) * 1000.0) as u32;
         let temp_2_avg: u32 = libm::roundevenf(raw_to_temp(temp_2_sum_raw / NUM_SAMPLES as u32) * 1000.0) as u32;
         
-        crate::FAN_VOLTAGE_mV.store(volts_avg_mV, Ordering::Relaxed);
-        crate::FAN_CURRENT_mA.store(current_avg_mA, Ordering::Relaxed);
+        crate::FAN_VOLTAGE_mV.store(volts_avg_mV * 6, Ordering::Relaxed);
+        crate::FAN_CURRENT_mA.store(current_avg_mA * 2, Ordering::Relaxed);
         crate::FAN_POWER_mW.store(power_avg_mW, Ordering::Relaxed);
         crate::TEMP_mC[0].store(temp_1_avg, Ordering::Relaxed);
         crate::TEMP_mC[1].store(temp_2_avg, Ordering::Relaxed);
@@ -62,7 +62,7 @@ fn raw_to_millivolts(raw: u32) -> u32 {
     const ADC_FULL_SCALE: u32 = 4095;
     const ADC_VREF_MV: u32 = 3300;
 
-    (raw * ADC_VREF_MV + ADC_FULL_SCALE / 2) / ADC_FULL_SCALE
+    ((raw * ADC_VREF_MV + ADC_FULL_SCALE / 2) as u64 / ADC_FULL_SCALE as u64) as u32
 }
 
 // Convert raw ADC value to temperature in °C (10k NTC, B = 3950, 10k pull-down)

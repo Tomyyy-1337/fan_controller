@@ -51,6 +51,7 @@ async fn run_session(
         // Handle the result of the USB transaction
         match result {
             Ok(UsbResponse::StatusUpdate(status)) => {
+                println!("Received status update from device: {status:?}");
                 let _ = controler_status_sender.send(status);
             }
             Ok(UsbResponse::Ack) => {}
@@ -77,11 +78,15 @@ pub async fn poll_usb_device(
 /// Waits until the device is attached. Commands queued while it was unavailable are discarded.
 async fn connect() -> UsbLink {
     loop {
+        println!("Attempting to connect to USB device...");
         match UsbLink::open().await {
             Ok(Some(link)) => {
+                println!("Successfully connected to USB device.");
                 return link;
             }
-            Ok(None) => {}
+            Ok(None) => {
+                println!("USB device not found, retrying...");
+            }
             Err(error) => eprintln!("USB open failed: {error}"),
         }
         tokio::time::sleep(RECONNECT_INTERVAL).await;

@@ -42,7 +42,8 @@ fn handle_command(cmd: UsbCommand) -> UsbResponse {
             UsbResponse::Ack
         }
         UsbCommand::SetLEDRules { rules } => {
-            crate::LED_RULES.sender().send(rules);
+            crate::LED_RULES_0.sender().send(rules[0]);
+            crate::LED_RULES_1.sender().send(rules[1]);
             UsbResponse::Ack
         }
     }
@@ -70,15 +71,15 @@ pub async fn usb_task(usb: Peri<'static, USB>) {
     );
 
     builder.msos_descriptor(windows_version::WIN8_1, MS_OS_VENDOR_CODE);
+    builder.msos_feature(msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
+    builder.msos_feature(msos::RegistryPropertyFeatureDescriptor::new(
+        "DeviceInterfaceGUIDs",
+        msos::PropertyData::RegMultiSz(DEVICE_INTERFACE_GUIDS),
+    ));
 
-    // Vendor-specific class (0xFF), so no OS driver claims it.
+    // Vendor-specific class (0xFF), accessed by the host through WinUSB.
     let (mut read_ep, mut write_ep) = {
         let mut func = builder.function(0xFF, 0, 0);
-        func.msos_feature(msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
-        func.msos_feature(msos::RegistryPropertyFeatureDescriptor::new(
-            "DeviceInterfaceGUIDs",
-            msos::PropertyData::RegMultiSz(DEVICE_INTERFACE_GUIDS),
-        ));
         let mut iface = func.interface();
         let mut alt = iface.alt_setting(0xFF, 0, 0, None);
         let read_ep = alt.endpoint_bulk_out(None, EndpointOptions::default());

@@ -10,7 +10,7 @@ fn read_rpm<PIO: Instance, const SM: usize>(sm: &mut StateMachine<'static, PIO, 
     const OVERHEAD_INSTRUCTIONS: u32 = 15; // Additional instructions executed by the PIO program before counting starts
     const COUNT_OFFSET: u32 = OVERHEAD_INSTRUCTIONS / PIO_CYCLES_PER_COUNT; // Count offset per phase 
     const COMBINED_COUNT_OFFSET: u32 = 4 * COUNT_OFFSET + 1; // Combined count offset for all four phases plus one extra cycle for counter reset in pio
-    const COUNT_MASK: u32 = 0b00000000_00000000_11111111_11111111; // Mask for relevant bits of the counter value
+    const COUNT_MASK: u32 = 0b00000000_00000011_11111111_11111111; // Mask for relevant bits of the counter value
 
     let count_0 = sm.get_rxf_entry(0) & COUNT_MASK;
     
@@ -70,10 +70,10 @@ pub fn init_pio_block<PIO: Instance>(
     let prg = pio_file!("src/pwm/pwm_tach.pio");
     let loaded = common.load_program(&prg.program);
 
-    configure_statemachine(&mut common, &loaded, &mut sm0, pin0);
     configure_statemachine(&mut common, &loaded, &mut sm1, pin1);
     configure_statemachine(&mut common, &loaded, &mut sm2, pin2);
     configure_statemachine(&mut common, &loaded, &mut sm3, pin3);
+    configure_statemachine(&mut common, &loaded, &mut sm0, pin0);
 
     (sm0, sm1, sm2, sm3)
 }
@@ -93,11 +93,6 @@ fn configure_statemachine<PIO: Instance, const SM: usize>(
     cfg.clock_divider_x256 = PIO_CLK_DIV << 8;
     
     cfg.fifo_join = embassy_rp::pio::FifoJoin::RxAsStatus;
-    cfg.shift_out = ShiftConfig {
-        direction: embassy_rp::pio::ShiftDirection::Right,
-        auto_fill: false,
-        ..Default::default()
-    };
     cfg.shift_in = ShiftConfig {
         direction: embassy_rp::pio::ShiftDirection::Left,
         auto_fill: false,
