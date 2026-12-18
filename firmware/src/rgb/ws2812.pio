@@ -23,7 +23,7 @@
 eof_outer_loop:
     set x, 30                           // Set inner loop counter to 31 iterations (0 to 30)
 eof_inner_loop:
-    jmp x-- eof_inner_loop [7]          // Decrement inner loop counter + 7 cycle delay -> 8 cycles per inner loop iteration
+    jmp x-- eof_inner_loop  [7]         // Decrement inner loop counter + 7 cycle delay -> 8 cycles per inner loop iteration
     jmp y-- eof_outer_loop              // Decrement outer loop counter 
 
 pull_word:
