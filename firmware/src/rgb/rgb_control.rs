@@ -1,3 +1,4 @@
+use embassy_rp::gpio::Level;
 use embassy_rp::mode::Async;
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio::program::pio_file;
@@ -148,11 +149,13 @@ pub fn init_ws2812<PIO: Instance>(
     let cfg_0 = ws2812_config(&loaded, &pin_0);
     pio.sm0.set_config(&cfg_0);
     pio.sm0.set_pin_dirs(Direction::Out, &[&pin_0]);
+    pio.sm0.set_pins(Level::Low, &[&pin_0]);
     pio.sm0.set_enable(true);
 
     let cfg_1 = ws2812_config(&loaded, &pin_1);
     pio.sm1.set_config(&cfg_1);
     pio.sm1.set_pin_dirs(Direction::Out, &[&pin_1]);
+    pio.sm1.set_pins(Level::Low, &[&pin_1]);
     pio.sm1.set_enable(true);
     
     (pio.sm0, pio.sm1)
@@ -163,7 +166,9 @@ fn ws2812_config<'d, PIO: Instance>(
     pin: &Pin<'d, PIO>,
 ) -> Config<'d, PIO> {
     let mut cfg = Config::default();
-    cfg.use_program(loaded, &[pin]);
+    cfg.use_program(loaded, &[]);
+    cfg.set_out_pins(&[pin]);
+    cfg.set_set_pins(&[pin]);
     // 150 MHz / 20 MHz = 7.5
     cfg.clock_divider_x256 = (7 << 8) | 128; 
     cfg.fifo_join = FifoJoin::TxOnly;

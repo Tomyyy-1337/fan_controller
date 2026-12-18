@@ -11,36 +11,33 @@
 ; ; T0L: 850 ns (17 cycles)
 ; ; T1H: 800 ns (16 cycles)
 ; ; T1L: 450 ns (9 cycles)
-; ; RESET: >300 us (>6000 cycles)
+; ; RESET: >280 us (>5600 cycles)
 
 .program ws2812
-.side_set 1
 // Hold the line low at end of frame
-// 20 * 20 * 15  + 20 * 2 = 6000 + 40 = 6040 cycles
-// 50 ns * 6040 cycles = 302 us
+// 10 * 20 * 30 + 10 * 2 = 6000 + 20 = 6020 cycles
+// 50 ns * 6020 cycles = 301 us
 .wrap_target
-    set y, 19               side 0      // Set outer loop counter to 20 iterations (0 to 19)
+    set y, 9                     // Set outer loop counter to 10 iterations (0 to 9)
 eof_outer_loop:
-    set x, 19               side 0      // Set inner loop counter to 20 iterations (0 to 19)
+    set x, 19                    // Set inner loop counter to 20 iterations (0 to 19)
 eof_inner_loop:
-    jmp x-- eof_inner_loop  side 0 [14] // Decrement inner loop counter + 14 cycle delay -> 15 cycles per inner loop iteration
-    jmp y-- eof_outer_loop  side 0      // Decrement outer loop counter 
+    jmp x-- eof_inner_loop  [29] // Decrement inner loop counter + 29 cycle delay -> 30 cycles per inner loop iteration
+    jmp y-- eof_outer_loop       // Decrement outer loop counter 
 
 pull_word:
-    pull block              side 0      // Pull the next word into osr. Hold low while waiting for the next frame
-    out x, 1                side 0      // load the next bit from osr into x
-    jmp send_bit            side 0      // Send the next bit
+    pull block                   // Pull the next word into osr. Hold low while waiting for the next frame
+    out x, 1                     // load the next bit from osr into x
+    jmp send_bit                 // Send the next bit
 
 delay_send:
-    nop                     side 0 [3]  // Delay to make bitloop and pull word path same cycle count
+    nop                     [3]  // Delay to make bitloop and pull word path same cycle count
 send_bit:
-    jmp !x send_zero        side 1 [7]  // if the next bit is 0, jump to send_zero 
-    jmp bitloop             side 1 [7]  // else hold line high for 8 additional cycles to send a 1 bit
-send_zero:
-    nop                     side 0 [7]  // hold line low for 8 additional cycles to send a 0 bit
+    set pins, 1             [7]  // Output High for 8 cycles to signal the start of the bit
+    mov pins, x             [7]  // Output High or Low depending on x for 8 cycles
+    set pins, 0             [2]  // Output Low for 3 cycles (+ 6 cycles until loop to send_bit starts again) 
 
-bitloop:
-    out x, 1                side 0 [3]  // load the next bit from osr into x
-    jmp !osre, delay_send   side 0      // If OSR is not empty, send the next bit
-    jmp !x pull_word        side 0      // if the 25th bit (termination bit) is not set, pull the next word from the FIFO
+    out x, 1                     // load the next bit from osr into x
+    jmp !osre, delay_send        // If OSR is not empty, send the next bit
+    jmp !x pull_word             // if the 25th bit (termination bit) is not set, pull the next word from the FIFO
 .wrap   
