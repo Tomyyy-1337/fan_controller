@@ -41,8 +41,6 @@ static FAN_DUTY: Watch<CriticalSectionRawMutex, [FanDuty; 8], 1> = Watch::new_wi
 static LED_RULES_0: Watch<CriticalSectionRawMutex, LEDControlRule, 1> = Watch::new_with(LEDControlRule::Off);
 static LED_RULES_1: Watch<CriticalSectionRawMutex, LEDControlRule, 1> = Watch::new_with(LEDControlRule::Off);
 
-/// Measured speed per fan in RPM, updated once per second.
-
 #[embassy_executor::main(executor = "embassy_rp::executor::Executor", entry = "cortex_m_rt::entry")]
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
