@@ -14,30 +14,29 @@
 ; ; RESET: >280 us (>5600 cycles)
 
 .program ws2812
+.side_set 1 opt
 // Hold the line low at end of frame
-// 10 * 20 * 30 + 10 * 2 = 6000 + 20 = 6020 cycles
-// 50 ns * 6020 cycles = 301 us
+// 24 * 31 * 8 + 24 * 2 = 5952 + 48 = 6000 cycles
+// 6000 * 50 ns = 300 us
 .wrap_target
-    set y, 9                     // Set outer loop counter to 10 iterations (0 to 9)
+    set y, 23                    side 0 // Set outer loop counter to 24 iterations (0 to 23) 
 eof_outer_loop:
-    set x, 19                    // Set inner loop counter to 20 iterations (0 to 19)
+    set x, 30                           // Set inner loop counter to 31 iterations (0 to 30)
 eof_inner_loop:
-    jmp x-- eof_inner_loop  [29] // Decrement inner loop counter + 29 cycle delay -> 30 cycles per inner loop iteration
-    jmp y-- eof_outer_loop       // Decrement outer loop counter 
+    jmp x-- eof_inner_loop [7]          // Decrement inner loop counter + 7 cycle delay -> 8 cycles per inner loop iteration
+    jmp y-- eof_outer_loop              // Decrement outer loop counter 
 
 pull_word:
-    pull block                   // Pull the next word into osr. Hold low while waiting for the next frame
-    out x, 1                     // load the next bit from osr into x
-    jmp send_bit                 // Send the next bit
+    pull block                          // Pull the next word into osr. Hold low while waiting for the next frame
+    out x, 1                            // Load the next bit from osr into x
+    jmp send_bit                        // Send the next bit
 
 delay_send:
-    nop                     [3]  // Delay to make bitloop and pull word path same cycle count
+    nop                      [3]        // Delay to make bitloop and pull word path same cycle count
 send_bit:
-    set pins, 1             [7]  // Output High for 8 cycles to signal the start of the bit
-    mov pins, x             [7]  // Output High or Low depending on x for 8 cycles
-    set pins, 0             [2]  // Output Low for 3 cycles (+ 6 cycles until loop to send_bit starts again) 
-
-    out x, 1                     // load the next bit from osr into x
-    jmp !osre, delay_send        // If OSR is not empty, send the next bit
-    jmp !x pull_word             // if the 25th bit (termination bit) is not set, pull the next word from the FIFO
+    set pins, 1              [7]        // Output pin HIGH for 8 cycles
+    mov pins, x              [7]        // Output pin HIGH or LOW depending on x for 8 cycles
+    out x, 1                 [3] side 0 // load the next bit from osr into x and set output pin LOW
+    jmp !osre, delay_send               // If OSR is not empty, send the next bit
+    jmp !x pull_word                    // if the 25th bit (termination bit) is not set, pull the next word from the FIFO
 .wrap   
