@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use fan_controller_api::shared::LEDControlRule;
+use fan_controller_api::app_protocol::{BackgroundServiceMessage, FanControlRule, FrontendMessage};
+use fan_controller_api::shared::{Fan, LED, LEDControlRule, RPM, StatusUpdateResponse};
 use nsh_base::{ColumnVisibility, button, split_view, tab, tabs};
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 
@@ -10,8 +11,10 @@ use nsh_core::prelude::*;
 use nsh_base::terminal::is_terminal;
 use nsh_base::theme;
 
+mod background_link;
 mod icons;
 mod pages;
+use background_link::LinkEvent;
 use icons::light_bulb::light_bulb;
 use pages::about::*;
 use pages::led_control::led_control;
@@ -32,10 +35,61 @@ enum Page {
 pub fn App() -> impl IntoElement {
     let section = signal(Page::LedControl);
     let visibility = signal(ColumnVisibility::Automatic);
+    
+    let led_rules: [Signal<LEDControlRule>; 2] = std::array::from_fn(|i| signal(LEDControlRule::Off));
 
-    let led_rule_1 = signal(LEDControlRule::Off);
-    let led_rule_2: Signal<LEDControlRule> = signal(LEDControlRule::Off);
-    let led_rules: [Signal<LEDControlRule>; 2] = [led_rule_1, led_rule_2];
+    let fan_rules: [Signal<FanControlRule>; 8] = std::array::from_fn(|i| signal(FanControlRule::Fixed(50)));
+
+    let fan_rpms = signal([RPM::new(0); 8]);
+
+    let controller_status: Signal<Option<StatusUpdateResponse>> = signal(None);
+    let connected = signal(false);
+
+    let (commands, mut events) = background_link::start();
+
+    // for (index, rule) in led_rules.into_iter().enumerate() {
+    //     let commands = commands.clone();
+    //     effect(move || {
+    //         let _ = commands.send(led_command(index, rule.get()));
+    //     });
+    // }
+    // for (index, rule) in fan_rules.into_iter().enumerate() {
+    //     let commands = commands.clone();
+    //     effect(move || {
+    //         let _ = commands.send(fan_command(index, rule.get()));
+    //     });
+    // }
+
+    // Applies events from the background service. Connecting (or reconnecting)
+    // re-sends the current rules, so the service always matches the GUI.
+    spawn(async move {
+        while let Some(event) = events.recv().await {
+            match event {
+                LinkEvent::Connected => {
+                    connected.set(true);
+                }
+                LinkEvent::Disconnected => {
+                    connected.set(false);
+                    controller_status.set(None);
+                }
+                LinkEvent::Message(BackgroundServiceMessage::CurrentSettings { fan_rules: new_fan_rules, led_rules: new_led_rules }) => {
+                    for (i, rule) in new_fan_rules.iter().enumerate() {
+                        fan_rules[i].set(*rule);
+                    }
+                    for (i, rule) in new_led_rules.iter().enumerate() {
+                        led_rules[i].set(*rule);
+                    }
+                }
+                LinkEvent::Message(BackgroundServiceMessage::ControllerStatusUpdate(status)) => {
+                    controller_status.set(Some(status))
+                }
+                LinkEvent::Message(BackgroundServiceMessage::FanRPMUpdate(rpm)) => {
+                    fan_rpms.set(rpm);
+                }
+                LinkEvent::Message(_) => {}
+            }
+        }
+    });
 
     let content = move || {
         // Only the shown page is mounted; switching makes the other one anew.
@@ -52,7 +106,7 @@ pub fn App() -> impl IntoElement {
             .flex_1()
             .bg(move || theme().background)
             .text_color(move || theme().foreground)
-            .child(window_title_bar())
+            .child(window_title_bar(connected))
             .child(
                 split_view()
                     .flex_1()
@@ -73,9 +127,21 @@ pub fn App() -> impl IntoElement {
         .content(content)
 }
 
+// The command that sets the rule of the LED at `index` (0 or 1).
+fn led_command(index: usize, rule: LEDControlRule) -> FrontendMessage {
+    let led = if index == 0 { LED::LED0 } else { LED::LED1 };
+    FrontendMessage::SetLEDRule { led, rule }
+}
+
+// The command that sets the rule of the fan at `index` (0 to 7).
+fn fan_command(index: usize, rule: FanControlRule) -> FrontendMessage {
+    const FANS: [Fan; 8] = [Fan::Fan0, Fan::Fan1, Fan::Fan2, Fan::Fan3, Fan::Fan4, Fan::Fan5, Fan::Fan6, Fan::Fan7];
+    FrontendMessage::SetFanControlRule { fan: FANS[index], rule }
+}
+
 // The window's top bar with the app title and the light-mode toggle. It
 // replaces the system title bar hidden by `window_attributes`.
-fn window_title_bar() -> impl IntoElement {
+fn window_title_bar(connected: Signal<bool>) -> impl IntoElement {
     let mode_toggle = button()
         .accessibility_label("Toggle light mode")
         .h(px(24.0))
@@ -123,6 +189,19 @@ fn window_title_bar() -> impl IntoElement {
                         .text_size(px(13.0))
                         .text_color(move || theme().sidebar_foreground),
                 ),
+        )
+        .child(
+            view()
+                .size(px(10.0))
+                .rounded_full()
+                .mr_2()
+                .bg(move || {
+                    if connected.get() {
+                        Hsla::from(nsh_core::Color(0x22c55eff))
+                    } else {
+                        Hsla::from(nsh_core::Color(0xef4444ff))
+                    }
+                }),
         )
         .when(!is_terminal(), |bar| bar.child(mode_toggle))
 }

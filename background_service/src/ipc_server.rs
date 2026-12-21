@@ -43,6 +43,14 @@ pub async fn ipc_server(
         let mut commands = BufReader::new(recv_half);
         let mut command_buf = Vec::new();
 
+        // send current settings to the frontend client
+        let fan_rules = *fan_rules_sender.borrow();
+        let led_rules = *led_rules_sender.borrow();
+        let message = BackgroundServiceMessage::CurrentSettings { fan_rules, led_rules };
+        if send_message(&mut send_half, &message).await.is_err() {
+            continue;
+        }
+
         loop {
             tokio::select! {
                 // Send status updates from the controller to the frontend clients.

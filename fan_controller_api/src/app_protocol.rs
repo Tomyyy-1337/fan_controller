@@ -14,7 +14,9 @@ pub enum BackgroundServiceMessage {
     /// List of avaliable sensors on the PC and their names and indexed
     PcSensorIndex(SensorIndex),
     /// Current values of the sensors on the PC in dense format
-    PcStatusUpdate(SensorValues)
+    PcStatusUpdate(SensorValues),
+    // current settings of the fans and LEDs
+    CurrentSettings { fan_rules: [FanControlRule; 8], led_rules: [LEDControlRule; 2] },
 }
 
 /// Messages sent from the frontend (GUI) to the background service

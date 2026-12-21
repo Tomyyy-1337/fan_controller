@@ -13,7 +13,8 @@ const VENDOR_CLASS: u8 = 0xFF;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 const RESPONSE_TIMEOUT: Duration = Duration::from_millis(500);
-const RESPONSE_BUFFER_LEN: usize = UsbResponse::POSTCARD_MAX_SIZE;
+// COBS adds a code byte and a 0x00 terminator to the largest message.
+const RESPONSE_BUFFER_LEN: usize = UsbResponse::POSTCARD_MAX_SIZE + 2;
 
 /// Polls status once per interval and forwards queued commands. Returns when the link fails.
 async fn run_session(
@@ -160,7 +161,7 @@ impl UsbLink {
     }
 
     async fn transact(&mut self, command: &UsbCommand) -> Result<UsbResponse, USBError> {
-        let frame = postcard::to_allocvec(command).map_err(USBError::Codec)?;
+        let frame = postcard::to_allocvec_cobs(command).map_err(USBError::Codec)?;
 
         let mut buffer = Buffer::new(frame.len());
         buffer.extend_from_slice(&frame);
@@ -177,7 +178,7 @@ impl UsbLink {
         self.response_in.submit(Buffer::new(self.response_len));
         let completion = with_timeout(self.response_in.next_complete()).await?;
         let buffer = completion.into_result().map_err(|_| USBError::Transfer)?;
-        postcard::from_bytes(&buffer.into_vec()).map_err(USBError::Codec)
+        postcard::from_bytes_cobs(&mut buffer.into_vec()).map_err(USBError::Codec)
     }
 }
 

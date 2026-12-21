@@ -93,20 +93,21 @@ pub async fn usb_task(usb: Peri<'static, USB>) {
     // Each postcard-encoded message is one USB transfer. The driver splits it into 64-byte
     // packets, and the host must end a message that is a multiple of 64 bytes with a zero-length packet.
     let io_fut = async {
+        // COBS adds a code byte and a 0x00 terminator to the largest message.
         const IO_BUF_SIZE: usize = {
             let cmd = UsbCommand::POSTCARD_MAX_SIZE;
             let resp = UsbResponse::POSTCARD_MAX_SIZE;
-            if cmd > resp { cmd } else { resp }
+            (if cmd > resp { cmd } else { resp }) + 2
         };
         let mut io_buffer = [0u8; IO_BUF_SIZE];
         loop {
             read_ep.wait_enabled().await;
             while let Ok(n) = read_ep.read_transfer(&mut io_buffer).await {
-                let response = match postcard::from_bytes::<UsbCommand>(&io_buffer[..n]) {
+                let response = match postcard::from_bytes_cobs::<UsbCommand>(&mut io_buffer[..n]) {
                     Ok(cmd) => handle_command(cmd),
                     Err(_) => UsbResponse::Error(fan_controller_api::usb_protocol::ErrorKind::Decode),
                 };
-                let Ok(len) = postcard::to_slice(&response, &mut io_buffer).map(|s| s.len()) else {
+                let Ok(len) = postcard::to_slice_cobs(&response, &mut io_buffer).map(|s| s.len()) else {
                     continue;
                 };
                 if write_ep.write_transfer(&io_buffer[..len], true).await.is_err() {

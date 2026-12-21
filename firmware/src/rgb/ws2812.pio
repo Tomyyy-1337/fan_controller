@@ -36,7 +36,7 @@ delay_send:
 send_bit:
     set pins, 1              [7]        // Output pin HIGH for 8 cycles
     mov pins, x              [7]        // Output pin HIGH or LOW depending on x for 8 cycles
-    out x, 1                 [3] side 0 // load the next bit from osr into x and set output pin LOW
+    out x, 1                 [3] side 0 // Load the next bit from osr into x and set output pin LOW
     jmp !osre, delay_send               // If OSR is not empty, send the next bit
-    jmp !x pull_word                    // if the 25th bit (termination bit) is not set, pull the next word from the FIFO
+    jmp !x pull_word                    // If the 25th bit (termination bit) is not set, pull the next word from the FIFO
 .wrap   

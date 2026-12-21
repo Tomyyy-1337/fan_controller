@@ -1,8 +1,8 @@
 use fan_controller_api::shared::{Brightness, Color, LEDControlRule};
 use nsh_base::terminal::is_terminal;
 use nsh_base::{
-    ColorChannel, ColorPickerEvent, ColorSpace, SelectEntry, SelectItem, color_area, color_field,
-    color_picker, color_slider, color_swatch, select, tab, tabs, theme,
+    ColorChannel, ColorPickerEvent, ColorSpace, SelectEntry, SelectItem, SliderValue,
+    color_field, color_picker, color_slider, color_swatch, select, slider, tab, tabs, theme,
 };
 use nsh_core::element::SharedString;
 use nsh_core::prelude::*;
@@ -67,6 +67,83 @@ fn led_settings(led: usize, led_rule: Signal<LEDControlRule>) -> impl IntoElemen
             move || matches!(led_rule.get(), LEDControlRule::Static { .. }),
             move || static_color_picker(led_rule),
         ))
+        .child(when(
+            move || matches!(led_rule.get(), LEDControlRule::Rainbow { .. }),
+            move || rainbow_frequency_slider(led_rule),
+        ))
+}
+
+// Update frequency range in Hz; the firmware gets the period in ms (1000 / Hz).
+const MIN_HZ: u32 = 1;
+const MAX_HZ: u32 = 100;
+
+// Edits how often a Rainbow rule's colors are refreshed.
+fn rainbow_frequency_slider(led_rule: Signal<LEDControlRule>) -> impl IntoElement {
+    view()
+        .gap_2()
+        .child(
+            view()
+                .flex_row()
+                .justify_between()
+                .w(px(240.0))
+                .child(
+                    text("Update frequency")
+                        .text_size(px(13.0))
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    text(move || format!("{} Hz", rainbow_frequency_hz(led_rule.get())))
+                        .text_size(px(13.0))
+                        .text_color(move || theme().foreground),
+                ),
+        )
+        .child(
+            slider()
+                .min(MIN_HZ as f64)
+                .max(MAX_HZ as f64)
+                .step(1.0)
+                .value(move || {
+                    Some(SliderValue::from(rainbow_frequency_hz(led_rule.get()) as f64))
+                })
+                .on_change(move |value: &SliderValue| {
+                    let hz = (value.start().round() as u32).clamp(MIN_HZ, MAX_HZ);
+                    led_rule.update(|rule| {
+                        if let LEDControlRule::Rainbow {
+                            update_frequency_ms,
+                            ..
+                        } = rule
+                        {
+                            *update_frequency_ms = (1000 / hz) as u16;
+                        }
+                    });
+                })
+                .accessibility_label("Update frequency")
+                .track_class("h-[10px] rounded-full")
+                .track_style(|s| s.rounded_full())
+                .indicator_class("h-[10px] rounded-full")
+                .indicator_style(|s| s.bg(move || theme().muted).rounded_full())
+                .range_style(|s| s.bg(move || theme().accent).rounded_full())
+                .thumb_style(|s| {
+                    s.size(px(18.0))
+                        .rounded_full()
+                        .bg(move || theme().accent)
+                        .border_2()
+                        .border_color(move || theme().background)
+                })
+                .w(px(240.0))
+                .h(px(24.0)),
+        )
+}
+
+// The update frequency of a Rainbow rule in Hz, derived from its period in ms.
+fn rainbow_frequency_hz(rule: LEDControlRule) -> u32 {
+    match rule {
+        LEDControlRule::Rainbow {
+            update_frequency_ms,
+            ..
+        } => (1000 / update_frequency_ms.max(1) as u32).clamp(MIN_HZ, MAX_HZ),
+        _ => 20,
+    }
 }
 
 // Preset colors offered as swatches under the picker.
@@ -109,8 +186,9 @@ fn static_color_picker(led_rule: Signal<LEDControlRule>) -> impl IntoElement {
                 .child(
                     color_picker()
                         .default_value(initial)
+                        // Applies the color once the drag ends; `Change` fires on every drag tick.
                         .on_change(move |e: &ColorPickerEvent| {
-                            if let ColorPickerEvent::Change(value, _) = e {
+                            if let ColorPickerEvent::ChangeEnd(value, _) = e {
                                 let new_color = to_color(*value);
                                 led_rule.update(|rule| {
                                     if let LEDControlRule::Static { color, .. } = rule {
@@ -123,20 +201,6 @@ fn static_color_picker(led_rule: Signal<LEDControlRule>) -> impl IntoElement {
                             view()
                                 .gap_3()
                                 .w(px(240.0))
-                                .child(
-                                    color_area()
-                                        .accessibility_label("Color area")
-                                        .panel_style(|s| s.rounded_lg())
-                                        .thumb_style(|s| {
-                                            s.size(px(24.0))
-                                                .rounded_full()
-                                                .border_2()
-                                                .border_color(white())
-                                        })
-                                        .fill_thumb(false)
-                                        .w(px(240.0))
-                                        .h(px(150.0)),
-                                )
                                 .child(channel_row("H", ColorChannel::Hue))
                                 .child(channel_row("S", ColorChannel::Saturation))
                                 .child(channel_row("B", ColorChannel::Brightness))
